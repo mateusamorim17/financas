@@ -680,8 +680,12 @@ input[type=file]{width:100%;padding:12px;border:1px dashed var(--borda);border-r
 .entrada-form input{background:var(--campo);border-color:transparent}
 .entrada-form input:hover{border-color:var(--linha)}
 .entrada-form .btn.forte{margin-top:2px}
-.com-google .btn{background:var(--papel);border:1px solid var(--linha)}
-@media (hover:hover){.com-google .btn:hover{background:var(--campo)}}
+.por-fora:empty{display:none}
+.externos{display:grid;gap:10px}
+.externos.muitos{grid-template-columns:1fr 1fr}
+.externos .btn{min-height:48px;background:var(--papel);border:1px solid var(--linha)}
+@media (hover:hover){.externos .btn:hover{background:var(--campo)}}
+.continuar{margin-bottom:10px;text-align:center;font-size:14px;color:var(--ardosia)}
 .ou{display:flex;align-items:center;gap:12px;margin-top:14px;font-size:14px;color:var(--ardosia)}
 .ou::before,.ou::after{content:'';flex:1;height:1px;background:var(--linha)}
 .elo.a-direita{justify-self:end;min-height:36px;margin:-9px 0 -4px;color:var(--base);text-decoration:none}
@@ -1883,13 +1887,13 @@ function situar(s) { sinc.situacao = s; if (s === 'ligada') sinc.em = new Date()
 /* ==========================================================================
    9. AS DUAS NUVENS
    Dentro do Claude, os dados vão para o espaço privado da pessoa junto do app.
-   No site com login, vão para a conta que a pessoa criou com o Google ou com e-mail e senha, em um banco Supabase.
+   No site com login, vão para a conta que a pessoa criou com Google, GitHub ou e-mail e senha, em um banco Supabase.
    Toda nuvem sabe fazer quatro coisas: abrir (e avisar o que chega), enviar, zerar e fechar.
    ========================================================================== */
 // Endereço e chave pública do Supabase. Vazio, o app funciona sem login, só neste aparelho ou dentro do Claude.
 // A chave pública não dá acesso a nada sozinha: quem protege os dados são as regras do banco, uma pessoa por vez.
 const SITE = {"chave": "sb_publishable_y1vDYFyI_rgavPp56rkcWw_eRc9r_gi", "banco": "https://jofbmmjcfxvshvplvvhy.supabase.co"};
-const ENDERECO_DO_SITE = '';
+const ENDERECO_DO_SITE = 'https://mateusamorim17.github.io/financas/';
 const criarMeio = () => SITE.chave ? sessao && meioSite() : window.claude?.use ? meioClaude() : null;
 
 const esperar = ms => new Promise(ok => setTimeout(ok, ms));
@@ -1969,9 +1973,9 @@ function meioClaude() {
   };
 }
 
-/* ---------- Nuvem do site: conta com Google ou com e-mail e senha ---------- */
+/* ---------- Nuvem do site: conta com outro serviço ou com e-mail e senha ---------- */
 const CHAVE_SESSAO = 'minhas-financas-sessao-v1';
-let sessao = null;                                                        // { uid, email, nome, desde, google, renovar, token, vence }
+let sessao = null;                                                        // { uid, email, nome, desde, por, renovar, token, vence }. por: outro serviço, quando a pessoa não tem senha
 const lerSessao = () => { try { const s = JSON.parse(localStorage.getItem(CHAVE_SESSAO)); return s?.uid && s.renovar ? s : null; } catch { return null; } };
 if (SITE.chave) sessao = lerSessao();
 function guardarSessao(s) {
@@ -1988,8 +1992,8 @@ async function pedirConta(caminho, { metodo = 'POST', corpo, token } = {}) {
   if (!resposta.ok) throw { codigo: [d?.error_code, d?.code, d?.error].find(v => typeof v === 'string') || (resposta.status === 429 ? 'over_request_rate_limit' : ''), status: resposta.status };
   return d || {};
 }
-const nomeDaPessoa = u => { const m = u?.user_metadata || {}; return String(m.nome || m.full_name || m.name || m.display_name || '').slice(0, 60); };
-const sessaoDe = (d, u = d.user) => ({ uid: u.id, email: u.email || '', nome: nomeDaPessoa(u), desde: String(u.created_at || '').slice(0, 10), google: (u.app_metadata?.providers || [u.app_metadata?.provider]).includes('google') && !(u.app_metadata?.providers || []).includes('email'), renovar: d.refresh_token, token: d.access_token, vence: Date.now() + (+d.expires_in || 3600) * 1000 });
+const nomeDaPessoa = u => { const m = u?.user_metadata || {}; return String(m.nome || m.full_name || m.name || m.display_name || m.user_name || '').slice(0, 60); };
+const sessaoDe = (d, u = d.user) => { const por = u.app_metadata?.providers || [u.app_metadata?.provider || 'email']; return { uid: u.id, email: u.email || '', nome: nomeDaPessoa(u), desde: String(u.created_at || '').slice(0, 10), por: por.includes('email') || u.user_metadata?.com_senha ? '' : por[0], renovar: d.refresh_token, token: d.access_token, vence: Date.now() + (+d.expires_in || 3600) * 1000 }; };
 const entrarComSenha = async (email, senha) => sessaoDe(await pedirConta('token?grant_type=password', { corpo: { email, password: senha } }));
 // Endereço para onde a pessoa volta depois do Google ou do link que chega por e-mail.
 const enderecoDeVolta = () => location.origin + location.pathname;
@@ -2644,7 +2648,7 @@ telas.ajustes = () => {
     ${gravacaoOk || nuvemAtiva() ? '' : `<div class="bloco"><h2 class="ruim">Este navegador não está guardando os dados</h2><p>O que você lançar some ao fechar a página. Copie um backup antes de sair ou abra o app fora da janela anônima.</p></div>`}
     <div class="bloco" id="bloco-nuvem">${blocoNuvem()}</div>
     <div class="bloco"><h2>Aparência</h2>${partes('tema', 'Aparência', [['auto', 'Automática'], ['claro', 'Clara'], ['escuro', 'Escura']], temaAtual())}<p class="explica">Automática acompanha o aparelho.</p></div>
-    ${SITE.chave || !ENDERECO_DO_SITE ? '' : `<div class="bloco"><h2>Usar com a família</h2><p>No site, cada pessoa tem a própria conta, com Google ou com e-mail e senha, e abre em qualquer aparelho sem ver os dados das outras. Para levar os seus lançamentos, copie o backup aqui e use Restaurar lá.</p>
+    ${SITE.chave || !ENDERECO_DO_SITE ? '' : `<div class="bloco"><h2>Usar com a família</h2><p>No site, cada pessoa tem a própria conta e abre em qualquer aparelho sem ver os dados das outras. Para levar os seus lançamentos, copie o backup aqui e use Restaurar lá.</p>
       <div class="botoes"><a class="btn" href="${ENDERECO_DO_SITE}" target="_blank" rel="noopener">${ico('familia')}Abrir o site com login</a></div></div>`}
     <div class="bloco"><h2>Compras no cartão contam no saldo</h2><div class="radios" role="radiogroup" aria-label="Quando a compra no cartão conta">
       ${regra('fatura', 'No mês em que a fatura vence', 'O saldo mostra o que sobra depois de pagar as contas do mês.')}
@@ -2663,7 +2667,7 @@ telas.ajustes = () => {
 function blocoNuvem() {
   const s = situacaoDaNuvem(), linha = `<p class="situacao ${s.atencao ? 'ruim' : ''}">${ico(s.icone)}<span>${s.frase}</span></p>`;
   if (SITE.chave) return `<h2>Sua conta</h2><p class="quem-sou"><span class="retrato">${esc(iniciais())}</span><span><b>${esc(sessao?.nome || 'Sem nome')}</b><small>${esc(sessao?.email)}</small>${sessao?.desde ? `<small>aqui desde ${mesCompleto(sessao.desde.slice(0, 7))}</small>` : ''}</span></p>${linha}
-    <div class="botoes">${sinc.situacao === 'entrar' ? '<button type="button" class="btn forte" data-acao="entrarDeNovo">Entrar de novo</button>' : ''}${sinc.situacao === 'decidir' ? '<button type="button" class="btn forte" data-acao="decidirNuvem">Escolher o que fazer</button>' : ''}${['permissao', 'indisponivel'].includes(sinc.situacao) ? '<button type="button" class="btn forte" data-acao="tentarDeNovo">Tentar de novo</button>' : ''}<button type="button" class="btn" data-acao="mudarNome">${ico('editar')}Mudar nome</button><button type="button" class="btn" data-acao="trocarSenha">${ico('chave')}${sessao?.google ? 'Criar senha' : 'Trocar senha'}</button><button type="button" class="btn" data-acao="sair">${ico('sair')}Sair</button><button type="button" class="btn perigo" data-acao="apagarConta">${ico('lixo')}Apagar conta</button></div>`;
+    <div class="botoes">${sinc.situacao === 'entrar' ? '<button type="button" class="btn forte" data-acao="entrarDeNovo">Entrar de novo</button>' : ''}${sinc.situacao === 'decidir' ? '<button type="button" class="btn forte" data-acao="decidirNuvem">Escolher o que fazer</button>' : ''}${['permissao', 'indisponivel'].includes(sinc.situacao) ? '<button type="button" class="btn forte" data-acao="tentarDeNovo">Tentar de novo</button>' : ''}<button type="button" class="btn" data-acao="mudarNome">${ico('editar')}Mudar nome</button><button type="button" class="btn" data-acao="trocarSenha">${ico('chave')}${sessao?.por ? 'Criar senha' : 'Trocar senha'}</button><button type="button" class="btn" data-acao="sair">${ico('sair')}Sair</button><button type="button" class="btn perigo" data-acao="apagarConta">${ico('lixo')}Apagar conta</button></div>`;
   const semNuvem = sinc.situacao === 'indisponivel', titulo = '<h2>Sincronização entre aparelhos</h2>';
   if (semNuvem) return titulo + linha;
   if (estado.exemplo) return `${titulo}<p>Quando você começar com os seus dados, eles também ficam em uma área só sua na nuvem, e aparecem em todo aparelho em que você abrir o app com a mesma conta do Claude.</p>`;
@@ -3707,7 +3711,7 @@ folhas.calendario = () => {
 };
 
 /* ==========================================================================
-   14. ENTRADA COM GOOGLE OU COM E-MAIL E SENHA
+   14. ENTRADA COM GOOGLE, GITHUB E OUTROS, OU COM E-MAIL E SENHA
    Só aparece no site com login, quando SITE está preenchido.
    ========================================================================== */
 const SENHA_MINIMA = 8, NOME_DO_APP = 'Finanças';
@@ -3721,8 +3725,9 @@ const ERROS_CONTA = {
   over_email_send_rate_limit: 'Muitos e-mails em pouco tempo. Espere uma hora e tente de novo.', over_request_rate_limit: 'Muitas tentativas seguidas. Espere alguns minutos.',
   email_address_not_authorized: 'O envio de e-mails deste site ainda não foi ligado. Fale com quem cuida dele.',
   signup_disabled: 'Novos cadastros estão fechados. Fale com quem cuida do site.', email_provider_disabled: 'A entrada com e-mail e senha está desligada neste site.',
-  provider_disabled: 'A entrada com Google ainda não foi ligada neste site.', oauth_provider_not_supported: 'A entrada com Google ainda não foi ligada neste site.',
-  user_banned: 'Esta conta foi bloqueada por quem cuida do site.', access_denied: 'A entrada com o Google foi cancelada.',
+  provider_disabled: 'Essa forma de entrar ainda não foi ligada neste site.', oauth_provider_not_supported: 'Essa forma de entrar ainda não foi ligada neste site.',
+  unexpected_failure: 'O outro serviço recusou a entrada. Quem cuida do site precisa conferir a chave dele no Supabase.', bad_oauth_callback: 'Não deu para concluir a entrada. Tente de novo.', bad_oauth_state: 'Não deu para concluir a entrada. Tente de novo.', provider_email_needs_verification: 'Confirme o seu e-mail no outro serviço e tente de novo.',
+  user_banned: 'Esta conta foi bloqueada por quem cuida do site.', access_denied: 'A entrada foi cancelada.',
   otp_expired: 'Esse link já foi usado ou venceu. Peça outro.', flow_state_expired: 'Demorou demais. Tente de novo.', flow_state_not_found: 'Não deu para concluir a entrada. Tente de novo.', bad_code_verifier: 'Não deu para concluir a entrada. Tente de novo.'
 };
 const textoDoErro = e => ERROS_CONTA[e?.codigo] || (e?.motivo === 'rede' ? ERROS_CONTA.sem_rede : 'Não deu certo agora. Tente de novo em instantes.');
@@ -3735,43 +3740,50 @@ async function ocupado(botao, texto, fazer) {
   try { return await fazer(); } finally { botao.disabled = false; botao.innerHTML = antes; botao.classList.remove('esperando'); }
 }
 
-// O que o serviço de contas aceita: se o Google está ligado e se os cadastros estão abertos. Fica guardado para a próxima abertura.
+// Outros serviços para entrar. O botão de cada um aparece sozinho quando ele é ligado no Supabase, e some quando é desligado.
+const EXTERNOS = { google: 'Google', github: 'GitHub', apple: 'Apple', azure: 'Microsoft', facebook: 'Facebook', discord: 'Discord' };
+// O que o serviço de contas aceita fica guardado, para a próxima abertura já desenhar certo.
 const CHAVE_SERVICO = 'minhas-financas-servico';
-let servico = null;
-try { servico = JSON.parse(localStorage.getItem(CHAVE_SERVICO)); } catch {}
+let servico = { externos: SITE.externos || [], aberto: true };
+try { const s = JSON.parse(localStorage.getItem(CHAVE_SERVICO)); if (Array.isArray(s?.externos)) servico = s; } catch {}
 let perguntouServico = false;
 async function conferirServico() {
   if (perguntouServico) return;
   perguntouServico = true;
   try {
     const d = await pedirConta('settings', { metodo: 'GET' });
-    servico = { google: d.external?.google !== false, aberto: !d.disable_signup };
+    servico = { externos: Object.keys(EXTERNOS).filter(k => d.external?.[k]), aberto: !d.disable_signup };
     try { localStorage.setItem(CHAVE_SERVICO, JSON.stringify(servico)); } catch {}
-    entrada.querySelectorAll('.com-google').forEach(e => { e.hidden = !servico.google; });
+    const lugar = entrada.querySelector('.por-fora'), html = botoesDeFora();
+    if (lugar && lugar.dataset.lista !== servico.externos.join()) { lugar.innerHTML = html; lugar.dataset.lista = servico.externos.join(); }
     entrada.querySelectorAll('.se-aberto').forEach(e => { e.hidden = !servico.aberto; });
   } catch { perguntouServico = false; }
+}
+function botoesDeFora() {
+  const l = servico.externos.filter(k => EXTERNOS[k]), muitos = l.length > 2;
+  return l.length ? `${muitos ? '<p class="continuar">Continuar com</p>' : ''}<div class="externos ${muitos ? 'muitos' : ''}">${l.map(k => `<button type="button" class="btn" data-acao="entrarPor" data-servico="${k}" ${muitos ? `aria-label="Continuar com ${EXTERNOS[k]}"` : ''}>${muitos ? '' : 'Continuar com '}${EXTERNOS[k]}</button>`).join('')}</div><p class="ou"><span>ou</span></p>` : '';
 }
 
 const entrada = $('entrada');
 const campoLimpo = (id, rotulo, extra) => `<div class="campo"><input id="${id}" aria-label="${rotulo}" placeholder="${rotulo}" ${extra}></div>`;
 const senhaLimpa = (id, rotulo, auto, dica = '') => `<div class="campo"><span class="senha"><input type="password" id="${id}" name="${id}" aria-label="${rotulo}" placeholder="${rotulo}" autocomplete="${auto}" maxlength="72"><button type="button" class="icone" data-acao="mostrarSenha" data-alvo="${id}" aria-label="Mostrar senha" aria-pressed="false">${ico('olho')}</button></span>${dica ? `<p class="dica-campo">${dica}</p>` : ''}</div>`;
 function mostrarEntrada(modo = 'entrar', { email = $('e-email')?.value || sessao?.email || '', aviso = '', ruim = false, esperando = '' } = {}) {
-  const google = servico?.google !== false, aberto = servico?.aberto !== false;
+  const aberto = servico.aberto !== false;
   const [titulo, frase, botao] = {
     entrar: ['Entrar', 'Acesse sua conta para continuar', 'Entrar'], criar: ['Criar conta', 'Crie sua conta gratuita', 'Criar conta'],
     esqueci: ['Redefinir senha', 'Informe seu e-mail para receber o link de redefinição', 'Enviar link de redefinição'],
     nova: ['Escolha a senha nova', `Para a conta ${esc(sessao?.email || '')}`, 'Salvar senha'], conferir: ['Confirme seu e-mail', `Enviamos um link para <b>${esc(email)}</b>. Toque nele para ativar a conta e depois entre aqui.`, '']
   }[modo];
   const campoEmail = campoLimpo('e-email', 'E-mail', `type="email" name="email" autocomplete="${modo === 'criar' ? 'email' : 'username'}" inputmode="email" autocapitalize="off" spellcheck="false" maxlength="120" value="${esc(email)}"`);
-  const comGoogle = `<div class="com-google" ${google ? '' : 'hidden'}><button type="button" class="btn largo" data-acao="entrarComGoogle">${ico('pessoa')}Continuar com Google</button><p class="ou"><span>ou</span></p></div>`;
+  const porFora = `<div class="por-fora" data-lista="${servico.externos.join()}">${botoesDeFora()}</div>`;
   document.querySelector('.app').hidden = true; entrada.hidden = false;
   entrada.innerHTML = `<div class="entrada-caixa"><header class="entrada-marca"><p class="nome-app"><span class="marca">${ico('carteira')}</span>${NOME_DO_APP}</p><p class="lema">Controle total da sua vida financeira</p>
       <ul class="entrada-itens"><li>${bolha('cartao', 'sobra')}Cartões</li><li>${bolha('conta', 'entra')}Contas</li><li>${bolha('analise', 'sai')}Relatórios</li></ul></header>
     ${esperando ? `<div class="entrada-form espera" role="status">${ico('nuvem')}<h1>${esperando}</h1><p>Só um instante.</p></div>` : `<form class="entrada-form" novalidate data-modo="${modo}">
       ${['esqueci', 'nova', 'conferir'].includes(modo) ? `<span class="roda">${ico(modo === 'conferir' ? 'email' : 'chave')}</span>` : ''}<h1>${titulo}</h1><p class="frase">${frase}</p>
       ${aviso ? `<p class="entrada-aviso ${ruim ? 'ruim' : ''}" role="${ruim ? 'alert' : 'status'}">${esc(aviso)}</p>` : ''}
-      ${modo === 'entrar' ? `${comGoogle}${campoEmail}${senhaLimpa('e-senha', 'Senha', 'current-password')}<button type="button" class="elo a-direita" data-acao="modoEntrada" data-modo="esqueci">Esqueceu a senha?</button>`
-        : modo === 'criar' ? `${comGoogle}${campoLimpo('e-nome', 'Seu nome', 'name="name" autocomplete="given-name" maxlength="60" autocapitalize="words"')}${campoEmail}${senhaLimpa('e-senha', 'Senha', 'new-password', `Pelo menos ${SENHA_MINIMA} caracteres.`)}`
+      ${modo === 'entrar' ? `${porFora}${campoEmail}${senhaLimpa('e-senha', 'Senha', 'current-password')}<button type="button" class="elo a-direita" data-acao="modoEntrada" data-modo="esqueci">Esqueceu a senha?</button>`
+        : modo === 'criar' ? `${porFora}${campoLimpo('e-nome', 'Seu nome', 'name="name" autocomplete="given-name" maxlength="60" autocapitalize="words"')}${campoEmail}${senhaLimpa('e-senha', 'Senha', 'new-password', `Pelo menos ${SENHA_MINIMA} caracteres.`)}`
         : modo === 'esqueci' ? campoEmail : modo === 'nova' ? `<input type="email" autocomplete="username" value="${esc(sessao?.email || '')}" readonly class="so-leitor" tabindex="-1" aria-hidden="true">${senhaLimpa('e-senha', 'Senha nova', 'new-password', `Pelo menos ${SENHA_MINIMA} caracteres.`)}` : ''}
       ${botao ? `<button class="btn forte largo">${botao}</button>` : ''}
       ${modo === 'entrar' ? `<p class="troca se-aberto" ${aberto ? '' : 'hidden'}>Não tem conta? <button type="button" data-acao="modoEntrada" data-modo="criar">Cadastre-se</button></p>`
@@ -3780,6 +3792,11 @@ function mostrarEntrada(modo = 'entrar', { email = $('e-email')?.value || sessao
       ${sessao && modo === 'entrar' ? '<button type="button" class="elo ao-meio" data-acao="voltarParaApp">Agora não, usar sem sincronizar</button>' : ''}</form>`}</div>`;
   document.title = `${titulo}, ${NOME_DO_APP}`;
   conferirServico();
+}
+// A marca com_senha diz que a pessoa já tem senha, mesmo que tenha chegado por outro serviço.
+async function salvarSenha(senha) {
+  await pedirConta('user', { metodo: 'PUT', corpo: { password: senha, data: { com_senha: true } }, token: await passe() });
+  guardarSessao({ ...sessao, por: '' });
 }
 async function enviarEntrada() {
   const modo = entrada.querySelector('form').dataset.modo, email = $('e-email')?.value.trim() || '', senha = $('e-senha')?.value || '', nome = $('e-nome')?.value.trim();
@@ -3796,7 +3813,7 @@ async function enviarEntrada() {
         return mostrarEntrada('entrar', { email, aviso: `Se ${email} tiver uma conta, o link chega em alguns minutos. Olhe também a caixa de spam.` });
       }
       if (modo === 'nova') {
-        await pedirConta('user', { metodo: 'PUT', corpo: { password: senha }, token: await passe() });
+        await salvarSenha(senha);
         entrarNoApp(false); return avisar('Senha nova salva.');
       }
       if (modo === 'criar') {
@@ -3812,19 +3829,20 @@ async function enviarEntrada() {
   });
 }
 
-/* ---------- Google e links que chegam por e-mail ---------- */
-// O Google devolve um código, que só vale junto com um segredo guardado neste navegador (PKCE).
+/* ---------- Outros serviços e links que chegam por e-mail ---------- */
+// O serviço devolve um código, que só vale junto com um segredo guardado neste navegador (PKCE).
 const CHAVE_PKCE = 'minhas-financas-pkce';
 const base64url = b => btoa(String.fromCharCode(...b)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-async function irParaOGoogle() {
+async function sairParaEntrar(quem) {
   await conferirServico();
-  if (servico?.google === false) throw { codigo: 'provider_disabled' };
+  if (!servico.externos.includes(quem)) throw { codigo: 'provider_disabled' };
   const segredo = base64url(crypto.getRandomValues(new Uint8Array(48)));
   localStorage.setItem(CHAVE_PKCE, segredo);
   const desafio = base64url(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(segredo))));
-  location.href = `${SITE.banco}/auth/v1/authorize?provider=google&redirect_to=${encodeURIComponent(enderecoDeVolta())}&code_challenge=${desafio}&code_challenge_method=s256&prompt=select_account`;
+  const extra = { google: '&prompt=select_account', azure: '&scopes=email' }[quem] || '';
+  location.href = `${SITE.banco}/auth/v1/authorize?provider=${quem}&redirect_to=${encodeURIComponent(enderecoDeVolta())}&code_challenge=${desafio}&code_challenge_method=s256${extra}`;
 }
-// A pessoa acabou de voltar do Google ou de um link do e-mail? Lê o que veio no endereço e tira de lá na hora.
+// A pessoa acabou de voltar de outro serviço ou de um link do e-mail? Lê o que veio no endereço e tira de lá na hora.
 function lerVolta() {
   const h = new URLSearchParams(location.hash.slice(1)), q = new URLSearchParams(location.search), pega = k => h.get(k) || q.get(k);
   const v = { falha: pega('error_code') || pega('error'), codigo: q.get('code'), token: h.get('access_token'), renovar: h.get('refresh_token'), dura: h.get('expires_in'), tipo: h.get('type') };
@@ -3888,10 +3906,10 @@ folhas.mudarNome = () => ({
   })
 });
 folhas.trocarSenha = () => {
-  const cria = !!sessao?.google;                                          // quem entrou só com o Google ainda não tem senha
+  const cria = !!sessao?.por;                                             // quem só entrou por outro serviço ainda não tem senha
   return {
     titulo: cria ? 'Criar senha' : 'Trocar senha',
-    corpo: `${emailEscondido()}${cria ? '<p class="dica-campo">Você entra com o Google. Com uma senha, dá para entrar também com o seu e-mail.</p>' : campoSenha('t-atual', 'Senha atual', 'current-password')}${campoSenha('t-nova', cria ? 'Senha' : 'Senha nova', 'new-password', `Use pelo menos ${SENHA_MINIMA} caracteres.${cria ? '' : ' Os outros aparelhos vão pedir para entrar de novo.'}`)}`,
+    corpo: `${emailEscondido()}${cria ? `<p class="dica-campo">Você entra com ${EXTERNOS[sessao.por] || 'outro serviço'}. Com uma senha, dá para entrar também com o seu e-mail.</p>` : campoSenha('t-atual', 'Senha atual', 'current-password')}${campoSenha('t-nova', cria ? 'Senha' : 'Senha nova', 'new-password', `Use pelo menos ${SENHA_MINIMA} caracteres.${cria ? '' : ' Os outros aparelhos vão pedir para entrar de novo.'}`)}`,
     pe: `<button class="btn forte">${cria ? 'Criar senha' : 'Trocar senha'}</button>`, aoAbrir: () => $(cria ? 't-nova' : 't-atual').focus(),
     salvar: () => ocupado(botaoDaFolha(), 'Salvando', async () => {
       const atual = $('t-atual')?.value, nova = $('t-nova').value;
@@ -3899,23 +3917,23 @@ folhas.trocarSenha = () => {
       if (nova.length < SENHA_MINIMA) return erro('t-nova', `Use pelo menos ${SENHA_MINIMA} caracteres.`);
       try {
         if (!cria) { const s = await entrarComSenha(sessao.email, atual); guardarSessao({ ...sessao, renovar: s.renovar, token: s.token, vence: s.vence }); }
-        await pedirConta('user', { metodo: 'PUT', corpo: { password: nova }, token: await passe() });
-        fecharFolha(); avisar(cria ? 'Senha criada.' : 'Senha trocada.');
+        await salvarSenha(nova);
+        fecharFolha(); desenhar(); avisar(cria ? 'Senha criada.' : 'Senha trocada.');
       } catch (e) { const senhaRuim = /weak|same/.test(e?.codigo || ''); erro(senhaRuim || cria ? 't-nova' : 't-atual', /credentials|grant/.test(e?.codigo || '') ? 'Essa não é a senha atual.' : textoDoErro(e)); }
     })
   };
 };
 folhas.apagarConta = () => {
-  const google = !!sessao?.google;
+  const semSenha = !!sessao?.por;
   return {
     titulo: 'Apagar conta',
-    corpo: `<p class="dica-campo">Isso apaga a conta <b>${esc(sessao?.email)}</b> e todos os lançamentos dela, na nuvem e neste aparelho. Não dá para desfazer. Se quiser guardar uma cópia, copie o backup antes.</p>${emailEscondido()}${google ? campoTexto('t-atual', 'Para confirmar, escreva APAGAR', '', 'autocapitalize="characters" spellcheck="false"') : campoSenha('t-atual', 'Digite sua senha para confirmar', 'current-password')}`,
+    corpo: `<p class="dica-campo">Isso apaga a conta <b>${esc(sessao?.email)}</b> e todos os lançamentos dela, na nuvem e neste aparelho. Não dá para desfazer. Se quiser guardar uma cópia, copie o backup antes.</p>${emailEscondido()}${semSenha ? campoTexto('t-atual', 'Para confirmar, escreva APAGAR', '', 'autocapitalize="characters" spellcheck="false"') : campoSenha('t-atual', 'Digite sua senha para confirmar', 'current-password')}`,
     pe: '<button class="btn forte perigo">Apagar conta e dados</button>', aoAbrir: () => $('t-atual').focus(),
     salvar: () => ocupado(botaoDaFolha(), 'Apagando', async () => {
       const v = $('t-atual').value;
-      if (google ? v.trim().toUpperCase() !== 'APAGAR' : !v) return erro('t-atual', google ? 'Escreva APAGAR para confirmar.' : 'Digite sua senha.');
+      if (semSenha ? v.trim().toUpperCase() !== 'APAGAR' : !v) return erro('t-atual', semSenha ? 'Escreva APAGAR para confirmar.' : 'Digite sua senha.');
       try {
-        if (!google) { const s = await entrarComSenha(sessao.email, v); guardarSessao({ ...sessao, renovar: s.renovar, token: s.token, vence: s.vence }); }
+        if (!semSenha) { const s = await entrarComSenha(sessao.email, v); guardarSessao({ ...sessao, renovar: s.renovar, token: s.token, vence: s.vence }); }
         sinc.decidindo = true;                                            // nada sobe daqui para a frente
         try { await pedirBanco('rpc/financas_apagar_conta', { metodo: 'POST', corpo: {} }); } finally { sinc.decidindo = false; }
         sessao.token = ''; fecharFolha(); encerrarSessao('Conta apagada.');
@@ -4428,7 +4446,7 @@ const acoes = {
   mostrarSenha: (d, b) => { const c = $(d.alvo), mostra = c.type === 'password'; c.type = mostra ? 'text' : 'password'; b.innerHTML = ico(mostra ? 'olhoFechado' : 'olho'); b.setAttribute('aria-pressed', mostra); b.setAttribute('aria-label', mostra ? 'Esconder senha' : 'Mostrar senha'); c.focus(); },
   voltarParaApp: () => { entrada.hidden = true; entrada.innerHTML = ''; document.querySelector('.app').hidden = false; desenhar(); },
   entrarDeNovo: () => mostrarEntrada('entrar'),
-  entrarComGoogle: (d, b) => ocupado(b, 'Abrindo o Google', async () => { try { await irParaOGoogle(); await esperar(6000); } catch (e) { mostrarEntrada(entrada.querySelector('form').dataset.modo, { aviso: textoDoErro(e), ruim: true }); } }),
+  entrarPor: (d, b) => ocupado(b, 'Abrindo', async () => { try { await sairParaEntrar(d.servico); await esperar(6000); } catch (e) { mostrarEntrada(entrada.querySelector('form').dataset.modo, { aviso: textoDoErro(e), ruim: true }); } }),
   mudarNome: () => abrirFolha('mudarNome'),
   trocarSenha: () => abrirFolha('trocarSenha'),
   apagarConta: () => abrirFolha('apagarConta'),
