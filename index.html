@@ -695,6 +695,7 @@ input[type=file]{width:100%;padding:12px;border:1px dashed var(--borda);border-r
 .troca button{min-height:44px;font-weight:700;color:var(--base)}
 .miudo{font-size:13px;line-height:1.45;color:var(--ardosia);text-align:center}
 .entrada-aviso{padding:12px 14px;border-radius:12px;background:var(--entra-f);color:var(--entra-t);line-height:1.45;font-size:15px;overflow-wrap:anywhere}
+.entrada-aviso .inteira{white-space:nowrap}
 .entrada-aviso.ruim{background:var(--alerta-fundo);color:var(--alerta)}
 .entrada-form.espera{justify-items:center;text-align:center;padding-block:40px;gap:8px}
 .entrada-form.espera .ico{width:38px;height:38px;stroke-width:1.6;color:var(--base)}
@@ -1892,7 +1893,7 @@ function situar(s) { sinc.situacao = s; if (s === 'ligada') sinc.em = new Date()
    ========================================================================== */
 // Endereço e chave pública do Supabase. Vazio, o app funciona sem login, só neste aparelho ou dentro do Claude.
 // A chave pública não dá acesso a nada sozinha: quem protege os dados são as regras do banco, uma pessoa por vez.
-const SITE = {"chave": "sb_publishable_y1vDYFyI_rgavPp56rkcWw_eRc9r_gi", "banco": "https://jofbmmjcfxvshvplvvhy.supabase.co", "externos": ["google", "github"]};
+const SITE = {"chave": "sb_publishable_y1vDYFyI_rgavPp56rkcWw_eRc9r_gi", "banco": "https://jofbmmjcfxvshvplvvhy.supabase.co", "externos": ["google", "github"], "versao": "48088a9007e8"};
 const ENDERECO_DO_SITE = 'https://mateusamorim17.github.io/financas/';
 const criarMeio = () => SITE.chave ? sessao && meioSite() : window.claude?.use ? meioClaude() : null;
 
@@ -3781,7 +3782,7 @@ function mostrarEntrada(modo = 'entrar', { email = $('e-email')?.value || sessao
       <ul class="entrada-itens"><li>${bolha('cartao', 'sobra')}Cartões</li><li>${bolha('conta', 'entra')}Contas</li><li>${bolha('analise', 'sai')}Relatórios</li></ul></header>
     ${esperando ? `<div class="entrada-form espera" role="status">${ico('nuvem')}<h1>${esperando}</h1><p>Só um instante.</p></div>` : `<form class="entrada-form" novalidate data-modo="${modo}">
       ${['esqueci', 'nova', 'conferir'].includes(modo) ? `<span class="roda">${ico(modo === 'conferir' ? 'email' : 'chave')}</span>` : ''}<h1>${titulo}</h1><p class="frase">${frase}</p>
-      ${aviso ? `<p class="entrada-aviso ${ruim ? 'ruim' : ''}" role="${ruim ? 'alert' : 'status'}">${esc(aviso)}</p>` : ''}
+      ${aviso ? `<p class="entrada-aviso ${ruim ? 'ruim' : ''}" role="${ruim ? 'alert' : 'status'}">${esc(aviso).replaceAll('e-mail', '<span class="inteira">e-mail</span>')}</p>` : ''}
       ${modo === 'entrar' ? `${porFora}${campoEmail}${senhaLimpa('e-senha', 'Senha', 'current-password')}<button type="button" class="elo a-direita" data-acao="modoEntrada" data-modo="esqueci">Esqueceu a senha?</button>`
         : modo === 'criar' ? `${porFora}${campoLimpo('e-nome', 'Seu nome', 'name="name" autocomplete="given-name" maxlength="60" autocapitalize="words"')}${campoEmail}${senhaLimpa('e-senha', 'Senha', 'new-password', `Pelo menos ${SENHA_MINIMA} caracteres.`)}`
         : modo === 'esqueci' ? campoEmail : modo === 'nova' ? `<input type="email" autocomplete="username" value="${esc(sessao?.email || '')}" readonly class="so-leitor" tabindex="-1" aria-hidden="true">${senhaLimpa('e-senha', 'Senha nova', 'new-password', `Pelo menos ${SENHA_MINIMA} caracteres.`)}` : ''}
@@ -4448,7 +4449,7 @@ const acoes = {
   mostrarSenha: (d, b) => { const c = $(d.alvo), mostra = c.type === 'password'; c.type = mostra ? 'text' : 'password'; b.innerHTML = ico(mostra ? 'olhoFechado' : 'olho'); b.setAttribute('aria-pressed', mostra); b.setAttribute('aria-label', mostra ? 'Esconder senha' : 'Mostrar senha'); c.focus(); },
   voltarParaApp: () => { entrada.hidden = true; entrada.innerHTML = ''; document.querySelector('.app').hidden = false; desenhar(); },
   entrarDeNovo: () => mostrarEntrada('entrar'),
-  entrarPor: (d, b) => ocupado(b, 'Abrindo', async () => { try { await sairParaEntrar(d.servico); await esperar(6000); } catch (e) { mostrarEntrada(entrada.querySelector('form').dataset.modo, { aviso: textoDoErro(e), ruim: true }); } }),
+  entrarPor: (d, b) => ocupado(b, 'Abrindo', async () => { try { await sairParaEntrar(d.servico); await esperar(6000); } catch (e) { mostrarEntrada(entrada.querySelector('form').dataset.modo, { aviso: textoDoErro(e), ruim: !e?.texto }); } }),
   mudarNome: () => abrirFolha('mudarNome'),
   trocarSenha: () => abrirFolha('trocarSenha'),
   apagarConta: () => abrirFolha('apagarConta'),
@@ -4562,6 +4563,7 @@ function iniciar(antes) {
   aplicarTema();
   const volta = SITE.chave && lerVolta();
   if (volta) return concluirVolta(volta);
+  if (SITE.chave && location.search) history.replaceState(null, '', location.pathname + location.hash);   // o endereço fica sempre o mesmo
   if (SITE.chave && !sessao) return mostrarEntrada('entrar');
   if (SITE.chave) donoLocal = sessao.uid;
   const tem = carregar();
@@ -4586,7 +4588,21 @@ window.claude?.hot?.snapshot?.(() => ({
   rota: tela.rota, tela: { ...tela }, testarExemplo, semEspera: estado.exemplo && !procurando,
   folha: folhaAberta && folhaAberta.nome !== 'copiar' ? { nome: folhaAberta.nome, args: folhaAberta.args, campos: [...folha.querySelectorAll('input[id]:not([type=file]),select[id],textarea[id]')].map(e => [e.id, /radio|checkbox/.test(e.type) ? e.checked : e.value, e.dataset.c ?? null]) } : null
 }));
-if (SITE.chave) navigator.serviceWorker?.register('sw.js').catch(() => {});       // no site, abre também sem internet
+// No site, o app abre também sem internet e passa sozinho para a versão nova, sem recarregar por cima do que a pessoa está fazendo.
+if (SITE.chave && navigator.serviceWorker) {
+  const guarda = navigator.serviceWorker;
+  let jaTinha = !!guarda.controller, versaoNova = false;
+  const livre = () => !document.hidden && !document.querySelector('dialog[open]') && !entrada.querySelector('.espera,.esperando')
+    && ![...entrada.querySelectorAll('input')].some(i => i.value) && !document.activeElement?.matches('.app input,.app select,.app textarea');
+  const trocar = () => { if (versaoNova && livre()) location.reload(); };
+  // Pergunta qual versão acabou de chegar. Se esta página já é ela, não há o que trocar.
+  const versaoQueChegou = () => new Promise(ok => { const c = new MessageChannel(); c.port1.onmessage = e => ok(e.data); guarda.controller?.postMessage('versao', [c.port2]); });
+  guarda.addEventListener('controllerchange', async () => { const era = jaTinha; jaTinha = true; versaoNova = era && await versaoQueChegou() !== SITE.versao; trocar(); });
+  guarda.register('sw.js').then(r => {
+    const conferir = () => { if (!document.hidden) { trocar(); r.update().catch(() => {}); } };
+    conferir(); document.addEventListener('visibilitychange', conferir);
+  }).catch(() => {});
+}
 if (window.claude?.hot?.ready) window.claude.hot.ready(iniciar); else iniciar(window.claude?.hot?.data ?? {});
 }
 </script>
