@@ -1892,7 +1892,7 @@ function situar(s) { sinc.situacao = s; if (s === 'ligada') sinc.em = new Date()
    ========================================================================== */
 // Endereço e chave pública do Supabase. Vazio, o app funciona sem login, só neste aparelho ou dentro do Claude.
 // A chave pública não dá acesso a nada sozinha: quem protege os dados são as regras do banco, uma pessoa por vez.
-const SITE = {"chave": "sb_publishable_y1vDYFyI_rgavPp56rkcWw_eRc9r_gi", "banco": "https://jofbmmjcfxvshvplvvhy.supabase.co"};
+const SITE = {"chave": "sb_publishable_y1vDYFyI_rgavPp56rkcWw_eRc9r_gi", "banco": "https://jofbmmjcfxvshvplvvhy.supabase.co", "externos": ["google", "github"]};
 const ENDERECO_DO_SITE = 'https://mateusamorim17.github.io/financas/';
 const criarMeio = () => SITE.chave ? sessao && meioSite() : window.claude?.use ? meioClaude() : null;
 
@@ -3730,7 +3730,7 @@ const ERROS_CONTA = {
   user_banned: 'Esta conta foi bloqueada por quem cuida do site.', access_denied: 'A entrada foi cancelada.',
   otp_expired: 'Esse link já foi usado ou venceu. Peça outro.', flow_state_expired: 'Demorou demais. Tente de novo.', flow_state_not_found: 'Não deu para concluir a entrada. Tente de novo.', bad_code_verifier: 'Não deu para concluir a entrada. Tente de novo.'
 };
-const textoDoErro = e => ERROS_CONTA[e?.codigo] || (e?.motivo === 'rede' ? ERROS_CONTA.sem_rede : 'Não deu certo agora. Tente de novo em instantes.');
+const textoDoErro = e => e?.texto || ERROS_CONTA[e?.codigo] || (e?.motivo === 'rede' ? ERROS_CONTA.sem_rede : 'Não deu certo agora. Tente de novo em instantes.');
 
 // Trava o botão enquanto o pedido está no ar.
 async function ocupado(botao, texto, fazer) {
@@ -3740,27 +3740,27 @@ async function ocupado(botao, texto, fazer) {
   try { return await fazer(); } finally { botao.disabled = false; botao.innerHTML = antes; botao.classList.remove('esperando'); }
 }
 
-// Outros serviços para entrar. O botão de cada um aparece sozinho quando ele é ligado no Supabase, e some quando é desligado.
+// Outros serviços para entrar. Os de SITE.externos ficam sempre à mostra. Os demais aparecem sozinhos quando são ligados no Supabase.
 const EXTERNOS = { google: 'Google', github: 'GitHub', apple: 'Apple', azure: 'Microsoft', facebook: 'Facebook', discord: 'Discord' };
+const externosNaTela = () => Object.keys(EXTERNOS).filter(k => SITE.externos?.includes(k) || servico.externos.includes(k));
 // O que o serviço de contas aceita fica guardado, para a próxima abertura já desenhar certo.
 const CHAVE_SERVICO = 'minhas-financas-servico';
-let servico = { externos: SITE.externos || [], aberto: true };
+let servico = { externos: [], aberto: true };
 try { const s = JSON.parse(localStorage.getItem(CHAVE_SERVICO)); if (Array.isArray(s?.externos)) servico = s; } catch {}
-let perguntouServico = false;
-async function conferirServico() {
-  if (perguntouServico) return;
-  perguntouServico = true;
-  try {
-    const d = await pedirConta('settings', { metodo: 'GET' });
+let perguntando = null;                                                   // a pergunta ao serviço, feita uma vez por abertura
+function conferirServico(outraVez = false) {
+  if (perguntando && !outraVez) return perguntando;
+  return perguntando = pedirConta('settings', { metodo: 'GET' }).then(d => {
     servico = { externos: Object.keys(EXTERNOS).filter(k => d.external?.[k]), aberto: !d.disable_signup };
     try { localStorage.setItem(CHAVE_SERVICO, JSON.stringify(servico)); } catch {}
-    const lugar = entrada.querySelector('.por-fora'), html = botoesDeFora();
-    if (lugar && lugar.dataset.lista !== servico.externos.join()) { lugar.innerHTML = html; lugar.dataset.lista = servico.externos.join(); }
+    const lugar = entrada.querySelector('.por-fora'), lista = externosNaTela().join();
+    if (lugar && lugar.dataset.lista !== lista) { lugar.innerHTML = botoesDeFora(); lugar.dataset.lista = lista; }
     entrada.querySelectorAll('.se-aberto').forEach(e => { e.hidden = !servico.aberto; });
-  } catch { perguntouServico = false; }
+    return true;
+  }).catch(() => { perguntando = null; return false; });
 }
 function botoesDeFora() {
-  const l = servico.externos.filter(k => EXTERNOS[k]), muitos = l.length > 2;
+  const l = externosNaTela(), muitos = l.length > 2;
   return l.length ? `${muitos ? '<p class="continuar">Continuar com</p>' : ''}<div class="externos ${muitos ? 'muitos' : ''}">${l.map(k => `<button type="button" class="btn" data-acao="entrarPor" data-servico="${k}" ${muitos ? `aria-label="Continuar com ${EXTERNOS[k]}"` : ''}>${muitos ? '' : 'Continuar com '}${EXTERNOS[k]}</button>`).join('')}</div><p class="ou"><span>ou</span></p>` : '';
 }
 
@@ -3775,7 +3775,7 @@ function mostrarEntrada(modo = 'entrar', { email = $('e-email')?.value || sessao
     nova: ['Escolha a senha nova', `Para a conta ${esc(sessao?.email || '')}`, 'Salvar senha'], conferir: ['Confirme seu e-mail', `Enviamos um link para <b>${esc(email)}</b>. Toque nele para ativar a conta e depois entre aqui.`, '']
   }[modo];
   const campoEmail = campoLimpo('e-email', 'E-mail', `type="email" name="email" autocomplete="${modo === 'criar' ? 'email' : 'username'}" inputmode="email" autocapitalize="off" spellcheck="false" maxlength="120" value="${esc(email)}"`);
-  const porFora = `<div class="por-fora" data-lista="${servico.externos.join()}">${botoesDeFora()}</div>`;
+  const porFora = `<div class="por-fora" data-lista="${externosNaTela().join()}">${botoesDeFora()}</div>`;
   document.querySelector('.app').hidden = true; entrada.hidden = false;
   entrada.innerHTML = `<div class="entrada-caixa"><header class="entrada-marca"><p class="nome-app"><span class="marca">${ico('carteira')}</span>${NOME_DO_APP}</p><p class="lema">Controle total da sua vida financeira</p>
       <ul class="entrada-itens"><li>${bolha('cartao', 'sobra')}Cartões</li><li>${bolha('conta', 'entra')}Contas</li><li>${bolha('analise', 'sai')}Relatórios</li></ul></header>
@@ -3835,7 +3835,9 @@ const CHAVE_PKCE = 'minhas-financas-pkce';
 const base64url = b => btoa(String.fromCharCode(...b)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 async function sairParaEntrar(quem) {
   await conferirServico();
-  if (!servico.externos.includes(quem)) throw { codigo: 'provider_disabled' };
+  const ligado = () => servico.externos.includes(quem);
+  if (!ligado() && !await conferirServico(true)) throw { motivo: 'rede' };  // pergunta de novo: ele pode ter sido ligado agora há pouco
+  if (!ligado()) throw { texto: `A entrada com ${EXTERNOS[quem]} ainda não foi ligada neste site. Por enquanto, use e-mail e senha.` };
   const segredo = base64url(crypto.getRandomValues(new Uint8Array(48)));
   localStorage.setItem(CHAVE_PKCE, segredo);
   const desafio = base64url(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(segredo))));
