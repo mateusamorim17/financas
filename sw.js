@@ -1,5 +1,5 @@
 // Guarda a página para o app abrir sem internet. Com internet, busca sempre a versão mais nova primeiro.
-const CAIXA = 'financas-ca7f78284d02', PAGINA = './';
+const CAIXA = 'financas-927fc88aa891', PAGINA = './';
 self.addEventListener('install', e => e.waitUntil(caches.open(CAIXA).then(c => c.addAll([PAGINA, 'manifest.webmanifest', 'icone-192.png'])).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k.startsWith('financas-') && k !== CAIXA).map(k => caches.delete(k)))).then(() => self.clients.claim())));
 self.addEventListener('fetch', e => {

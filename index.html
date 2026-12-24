@@ -413,6 +413,7 @@ main{grid-area:tela;overflow-y:auto;scrollbar-width:thin;scrollbar-color:var(--b
 .plastico.amostra{aspect-ratio:auto;height:118px;width:min(230px,100%);justify-self:center;margin-top:2px}
 .plastico .dados{font-size:13px;font-weight:500;line-height:1.25}
 .plastico .dados b{display:block;font-size:clamp(17px,4.8cqi,22px);font-weight:700;letter-spacing:-.025em;line-height:1.25;white-space:nowrap}
+@container (max-width:559px){.plasticos .nome small{display:none}}
 @container (min-width:460px){.plastico .nome{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;white-space:normal}}
 @container (max-width:380px){.plastico{aspect-ratio:auto;min-height:110px;gap:8px;padding:11px 12px}.plastico::after{right:11px;top:11px;width:24px;height:18px;background:#d8cfb0}}
 @container (max-width:345px){.linha{gap:9px}.linhas .bolha{width:36px;height:36px}.tabela .linhas .bolha{display:none}.tabela .linha{grid-template-columns:minmax(0,1fr) auto}.partes-do-todo a{font-size:14.5px}.mes-futuro summary{column-gap:8px}.mes-futuro summary small{font-size:12.5px}}
@@ -2509,7 +2510,7 @@ telas.cartoes = () => {
       ${compras.length ? `<ul class="linhas">${compras.map(l => linhaLancamento(l, { comData: true, naFatura: true })).join('')}</ul>` : vazio('Nenhuma compra aqui', 'Começando agora? Lance uma compra só, com o total que já está na fatura do banco, e siga lançando as próximas.')}
       ${f.pagamentos.length ? `<h3 class="dia">Pagamentos</h3><ul class="linhas">${f.pagamentos.map(p => `<li><span class="linha">${bolha('ok')}<span><b>Pago em ${dataCurta(p.data)}</b><small>${p.contaId ? esc(conta(p.contaId)?.nome) : 'sem mexer nas contas'}</small></span><span class="valor">${reais(p.valor)}</span></span><button type="button" class="icone" data-acao="excluirPagamento" data-id="${esc(p.id)}" aria-label="Excluir pagamento de ${dataCurta(p.data)}">${ico('lixo')}</button></li>`).join('')}</ul>` : ''}
     </section>
-    <div class="pilha">${secao('Limite do cartão', c.limite ? `<div class="limite">${medidor(usado / c.limite, usado > c.limite * .9 ? 'cheio' : '')}<p><span><b>${reais(Math.max(0, c.limite - usado))}</b> livres</span><span>${reais(usado)} usados de ${reais(c.limite)}</span></p><p class="dica-campo">O usado soma as faturas em aberto e todas as parcelas que ainda vão vencer.</p></div>${c.nota ? `<p class="explica">${esc(c.nota)}</p>` : ''}`
+    <div class="pilha">${secao('Limite do cartão', c.limite ? `<div class="limite">${medidor(usado / c.limite, usado > c.limite * .9 ? 'cheio' : '')}<p><span><b>${reais(Math.max(0, c.limite - usado))}</b> livres</span><span>${reais(usado)} usados de ${reais(c.limite)}</span></p><p class="dica-campo">O usado soma as faturas em aberto e todas as parcelas que ainda vão vencer.</p></div>${detalheDoCartao(c) || c.nota ? `<p class="explica">${[detalheDoCartao(c), c.nota].filter(Boolean).map(esc).join('<br>')}</p>` : ''}`
         : vazio('Limite não informado', 'Edite o cartão e informe o limite para ver quanto ainda está livre.'))}
       ${naFatura.length ? secao('Fatura por categoria', `<ul>${listaCats}</ul>`) : ''}
       ${secao('Próximas faturas', grafico('proximas', cfg, 'baixo') + tabela(cfg), { achado: 'O que já está lançado, com parcelas e assinaturas.' })}</div>
