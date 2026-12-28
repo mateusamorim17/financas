@@ -1,6 +1,6 @@
 # Finanças
 
-App de finanças pessoais em HTML, CSS e JavaScript puros: contas, cartões, compras, faturas, assinaturas, lembretes, investimentos, metas e lançamentos futuros.
+App de finanças pessoais em HTML, CSS e JavaScript puros: contas, cartões, gastos, faturas, assinaturas, lembretes, investimentos, metas e lançamentos futuros.
 
 **Abrir:** https://mateusamorim17.github.io/financas/
 
