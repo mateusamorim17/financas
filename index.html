@@ -13,7 +13,7 @@
 <meta name="apple-mobile-web-app-title" content="Finanças">
 <meta name="theme-color" content="#f5f6f8">
 <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
-<meta name="description" content="Controle de contas, cartões, compras, investimentos e metas.">
+<meta name="description" content="Controle de gastos, contas, cartões, investimentos e metas.">
 <style data-app>
 /* ===== Cores =====
    Base neutra, cinza claro com cartões brancos, e um azul para botões, menu e o que está escolhido.
@@ -871,13 +871,14 @@ const dataLonga = s => { const d = paraData(s); return `${SEMANA[d.getDay()]}, $
 const quando = s => { const n = difDias(hoje(), s); return n === 0 ? 'hoje' : n === 1 ? 'amanhã' : n === -1 ? 'ontem' : n > 0 ? `em ${n} dias` : `há ${-n} dias`; };
 
 const soma = (lista, campo = 'valor') => lista.reduce((t, x) => t + x[campo], 0);
+const semAcento = s => String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 const novoId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 
 /* ==========================================================================
    2. ESTADO
    ========================================================================== */
 const PADRAO_DESPESA = [
-  ['moradia', 'Moradia', 'casa'], ['mercado', 'Mercado', 'mercado'], ['restaurantes', 'Restaurantes', 'restaurante'],
+  ['moradia', 'Moradia', 'casa'], ['aluguel', 'Aluguel', 'chave'], ['mercado', 'Mercado', 'mercado'], ['restaurantes', 'Restaurantes', 'restaurante'],
   ['transporte', 'Transporte', 'transporte'], ['contas-casa', 'Contas da casa', 'energia'], ['saude', 'Saúde', 'saude'],
   ['educacao', 'Educação', 'educacao'], ['lazer', 'Lazer', 'lazer'], ['assinaturas', 'Assinaturas', 'assinatura'],
   ['compras', 'Compras', 'compras'], ['viagens', 'Viagens', 'viagem'], ['presentes', 'Presentes', 'presente'],
@@ -887,6 +888,8 @@ const PADRAO_RECEITA = [
   ['salario', 'Salário', 'trabalho'], ['renda-extra', 'Renda extra', 'freela'], ['rendimentos', 'Rendimentos', 'investimento'],
   ['reembolsos', 'Reembolsos', 'troca'], ['outras-receitas', 'Outras receitas', 'moedas']
 ];
+// Entraram depois que já havia gente usando. Quem tem dados antigos recebe uma vez só, e quem apagar não recebe de novo.
+const CATEGORIAS_NOVAS = ['aluguel'];
 const CORES = {
   azul: '#1f4f82', roxo: '#514a80', vinho: '#6e2f3d', vermelho: '#9c3a2e', laranja: '#a5562a',
   verde: '#1c5c47', petroleo: '#17566a', rosa: '#93506d', dourado: '#7d6330', grafite: '#2a343c'
@@ -900,7 +903,7 @@ const TIPOS_INVESTIMENTO = { fixa: ['Renda fixa', 'cofre'], tesouro: ['Tesouro D
 function estadoVazio() {
   const cat = tipo => ([id, nome, icone]) => ({ id, nome, icone, tipo, limite: 0 });
   return {
-    versao: 1, exemplo: false,
+    versao: 2, exemplo: false,                                            // 2: de quando Aluguel já era uma categoria
     contas: [{ id: 'conta-1', nome: 'Conta principal', tipo: 'corrente', saldoInicial: 0, saldoEm: null, arquivada: false }],
     cartoes: [],
     categorias: [...PADRAO_DESPESA.map(cat('despesa')), ...PADRAO_RECEITA.map(cat('receita'))],
@@ -908,6 +911,15 @@ function estadoVazio() {
     // regime 'fatura': compra no cartão conta no mês em que a fatura vence. regime 'compra': conta no mês da compra.
     ajustes: { regime: 'fatura', oculto: false, ultimoBackup: null, contaConferida: false, guiaFechado: false }
   };
+}
+
+const ordemDaCategoria = new Map([...PADRAO_DESPESA, ...PADRAO_RECEITA].map((x, i) => [x[0], i]));
+const porCriacao = (a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0;           // o id começa pela hora de criação, então isto devolve a ordem em que as coisas foram criadas
+const ordenarCategorias = l => l.sort((a, b) => (ordemDaCategoria.get(a.id) ?? 999) - (ordemDaCategoria.get(b.id) ?? 999) || porCriacao(a, b));
+function somarCategoriasNovas(lista, jaTeve = () => false) {
+  const novas = estadoVazio().categorias.filter(c => CATEGORIAS_NOVAS.includes(c.id) && !jaTeve(c.id) && !lista.some(x => x.id === c.id || (x.tipo === c.tipo && semAcento(x.nome.trim()) === semAcento(c.nome))));
+  if (novas.length) { lista.push(...novas); ordenarCategorias(lista); }
+  return novas.length > 0;
 }
 
 let estado = estadoVazio();
@@ -918,6 +930,12 @@ const conta = id => estado.contas.find(c => c.id === id);
 const cartao = id => estado.cartoes.find(c => c.id === id);
 const SEM_CATEGORIA = { id: '', nome: 'Sem categoria', icone: 'outros', tipo: 'despesa', limite: 0 };
 const categoria = id => estado.categorias.find(c => c.id === id) || SEM_CATEGORIA;
+// Acha a categoria pelo que a pessoa escreveu. O nome precisa ser igual, porque Mercado Livre não é Mercado.
+// "Aluguel do apartamento" também vale. "Aluguel de carro" só vale para uma conta que se repete (qualquer).
+const categoriaComNome = (texto, tipo, qualquer = false) => {
+  const n = semAcento(texto.trim()), moradia = qualquer ? /^aluguel / : /^aluguel (?!de )/;
+  return n && estado.categorias.find(c => c.tipo === tipo && (semAcento(c.nome.trim()) === n || (c.id === 'aluguel' && moradia.test(n))));
+};
 const ativas = lista => lista.filter(x => !x.arquivada);
 
 // Índices por mês, por fatura e por série, refeitos só quando os dados mudam.
@@ -1291,7 +1309,7 @@ function andamentoDaMeta(g) {
 }
 
 /* ==========================================================================
-   5b. INVESTIMENTOS, PATRIMÔNIO, ASSINATURAS E COMPRAS
+   5b. INVESTIMENTOS, PATRIMÔNIO, ASSINATURAS E GASTOS
    ========================================================================== */
 // Cada investimento guarda aportes (valor positivo), resgates (negativo) e, em outra lista, quanto valia em cada data informada.
 function andamentoDoInvestimento(v) {
@@ -1342,11 +1360,12 @@ function voltarFixo(id) {
 
 // Como cada lançamento foi pago, em palavras.
 const formaDe = l => l.cartaoId ? (l.parcelas ? 'Crédito parcelado' : 'Crédito à vista') : l.tipo === 'transferencia' ? 'Transferência' : FORMAS[l.forma] || '';
-// Uma compra parcelada aparece uma vez só, com o valor cheio e o quanto já passou.
-function compras() {
+// Tudo o que a pessoa gastou, na data em que gastou. O parcelado aparece uma vez só, com o valor cheio e o quanto já passou.
+// O que se repete, como aluguel e assinaturas, entra mês a mês. Os meses que ainda vão chegar só aparecem para quem abre aquele mês.
+function gastos(ate = mesDe(hoje())) {
   const vistas = new Map(), h = hoje(), lista = [];
   for (const l of estado.lancamentos) {
-    if (l.tipo !== 'despesa' || l.ocorr !== undefined) continue;
+    if (l.tipo !== 'despesa' || (l.ocorr !== undefined && mesDe(l.data) > ate)) continue;
     if (!l.parcelas) { lista.push({ l, data: l.data, valor: l.valor, itens: [l] }); continue; }
     let c = vistas.get(l.serieId);
     if (!c) vistas.set(l.serieId, c = { l, data: l.compra, valor: 0, itens: [] }), lista.push(c);
@@ -1435,7 +1454,7 @@ const limpar = (() => {
 // Confere um estado inteiro, para um backup estranho não quebrar o app.
 function normalizar(d) {
   if (!d || typeof d !== 'object' || !Array.isArray(d.lancamentos) || !Array.isArray(d.contas) || !Array.isArray(d.categorias)) throw new Error('formato');
-  const base = estadoVazio(), r = { versao: 1, exemplo: false };
+  const base = estadoVazio(), r = { versao: 2, exemplo: false };
   const lista = v => Array.isArray(v) ? v.filter(x => x && typeof x === 'object' && limpar.id(x.id)) : [], porId = a => new Map(a.map(x => [x.id, x]));
   r.contas = lista(d.contas).map(limpar.contas);
   if (!r.contas.length) r.contas = base.contas;
@@ -1475,6 +1494,7 @@ function carregar() {
   catch { try { localStorage.setItem(chaveLocal() + '-com-erro', texto); } catch {} }   // guarda uma cópia antes de seguir
   estado = lido || estadoDeExemplo(); versaoDados++;
   prepararMarcas(lido && bruto.sinc, !!lido);
+  if (trazerCategoriasNovas()) gravar();
   return !!lido;
 }
 
@@ -1504,7 +1524,7 @@ function estadoDeExemplo() {
   const pix = { ...corrente, forma: 'pix' }, debito = { ...corrente, forma: 'debito' }, boleto = { ...corrente, forma: 'boleto' };
   const fixo = (tipo, descricao, valor, categoriaId, data, onde, freq = 'mensal') => criarLancamento({ tipo, descricao, valor, categoriaId, data, ...onde, repetir: 'fixa', freq, pago: true, auto: tipo === 'receita' });
   fixo('receita', 'Salário', 485000, 'salario', noDia(ini, 5), corrente);
-  fixo('despesa', 'Aluguel', 135000, 'moradia', noDia(ini, 7), boleto);
+  fixo('despesa', 'Aluguel', 135000, 'aluguel', noDia(ini, 7), boleto);
   fixo('despesa', 'Internet', 9990, 'contas-casa', noDia(ini, 12), debito);
   fixo('despesa', 'Curso de inglês', 18900, 'educacao', noDia(ini, 28), pix);
   fixo('despesa', 'Academia', 11990, 'saude', noDia(ini, 6), dia);
@@ -1630,7 +1650,6 @@ function anotar(modo = 'pessoa') {
 }
 
 // Troca registros soltos dentro do estado. Texto null apaga. Devolve as chaves que ficaram de fora por apontarem para algo que ainda não chegou.
-const ordemDaCategoria = new Map([...PADRAO_DESPESA, ...PADRAO_RECEITA].map((x, i) => [x[0], i]));
 function porRegistros(lista) {
   const m = {}, fora = [], porLetra = {};
   for (const [letra, nome] of Object.entries(LISTAS)) m[letra] = new Map(estado[nome].map(x => [x.id, x]));
@@ -1655,9 +1674,7 @@ function porRegistros(lista) {
     }
   }
   for (const [, , o] of porLetra.j || []) if (o) { const a = limpar.ajustes(o); Object.assign(estado.ajustes, { regime: a.regime, contaConferida: a.contaConferida, guiaFechado: a.guiaFechado }); }
-  // O id começa pela hora de criação, então ordenar por ele devolve a ordem em que as coisas foram criadas.
-  const porId = (a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0, peso = c => ordemDaCategoria.get(c.id) ?? 999;
-  for (const [letra, nome] of Object.entries(LISTAS)) if (porLetra[letra]) estado[nome] = [...m[letra].values()].sort(letra === 'g' ? (a, b) => peso(a) - peso(b) || porId(a, b) : letra === 'a' ? (a, b) => (b.id === 'conta-1') - (a.id === 'conta-1') || porId(a, b) : porId);
+  for (const [letra, nome] of Object.entries(LISTAS)) if (porLetra[letra]) estado[nome] = letra === 'g' ? ordenarCategorias([...m.g.values()]) : [...m[letra].values()].sort(letra === 'a' ? (a, b) => (b.id === 'conta-1') - (a.id === 'conta-1') || porCriacao(a, b) : porCriacao);
   versaoDados++;
   return fora;
 }
@@ -1697,6 +1714,13 @@ function refazerFixosVelhos() {
 function completarFixos(mes) {
   if (!gerarFixos(horizonte(mes))) return;
   anotar('auto'); gravar(); agendarEnvio();
+}
+
+// Categorias que entraram no app depois. Vêm com a hora mais antiga que existe, então perdem para qualquer mudança feita por alguém, inclusive a de apagar.
+function trazerCategoriasNovas() {
+  if (estado.exemplo || !somarCategoriasNovas(estado.categorias, id => marcas.has('g_' + id))) return false;
+  versaoDados++; anotar('base');
+  return true;
 }
 
 // Guarda como está agora, sem marcar nada como mudança.
@@ -1796,6 +1820,7 @@ function juntar() {
     for (const [k, , t] of chegou) { marcas.set(k, t); if (t > ultimaHora) ultimaHora = t; agora.has(k) ? fotos.set(k, textoDe(agora.get(k))) : fotos.delete(k); crus.delete(k); }
     if (chegou.length) { versaoDados++; refazerFixosVelhos(); acertarOrfaos(); anotar('juntar'); gravar(); desenhar({ suave: true }); }
   }
+  if (trazerCategoriasNovas()) { gravar(); desenhar({ suave: true }); }
   oQueFalta().length ? agendarEnvio() : enviando || situar('ligada');
 }
 function oQueFalta() {
@@ -1901,7 +1926,7 @@ function situar(s) { sinc.situacao = s; if (s === 'ligada') sinc.em = new Date()
    ========================================================================== */
 // Endereço e chave pública do Supabase. Vazio, o app funciona sem login, só neste aparelho ou dentro do Claude.
 // A chave pública não dá acesso a nada sozinha: quem protege os dados são as regras do banco, uma pessoa por vez.
-const SITE = {"chave": "sb_publishable_y1vDYFyI_rgavPp56rkcWw_eRc9r_gi", "banco": "https://jofbmmjcfxvshvplvvhy.supabase.co", "externos": ["github"], "versao": "d0bc54f663f2"};
+const SITE = {"chave": "sb_publishable_y1vDYFyI_rgavPp56rkcWw_eRc9r_gi", "banco": "https://jofbmmjcfxvshvplvvhy.supabase.co", "externos": ["github"], "versao": "8e3a1c3bd4ab"};
 const ENDERECO_DO_SITE = 'https://mateusamorim17.github.io/financas/';
 const criarMeio = () => SITE.chave ? sessao && meioSite() : window.claude?.use ? meioClaude() : null;
 
@@ -2107,20 +2132,19 @@ const compacto = c => {
   return a >= 1e6 ? f(v / 1e6) + ' mi' : a >= 1000 ? f(v / 1000) + ' mil' : f(v, 0);
 };
 const porcento = x => `${Math.round(x * 100)}%`;
-const semAcento = s => String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 
 // O que está na tela agora. Não é gravado.
-const FILTROS_VAZIOS = { cartaoId: null, ref: null, filtro: 'todos', onde: '', cat: '', busca: '', compraOnde: '', compraCat: '', compraForma: '', compraBusca: '', compraQuando: 'mes', faturaVer: 'abertas', faturaCartao: '', lembreteVer: 'todos' };
+const FILTROS_VAZIOS = { cartaoId: null, ref: null, filtro: 'todos', onde: '', cat: '', busca: '', gastoOnde: '', gastoCat: '', gastoForma: '', gastoBusca: '', gastoQuando: 'mes', faturaVer: 'abertas', faturaCartao: '', lembreteVer: 'todos' };
 const tela = { rota: 'inicio', mes: mesDe(hoje()), periodo: 1, horizonte: 6, catTipo: 'despesa', ...FILTROS_VAZIOS };
 
 const ROTAS = {
-  inicio: ['Visão geral', 'painel'], lancamentos: ['Movimentações', 'lista'], compras: ['Compras', 'compras'], futuros: ['Futuros', 'agenda'],
+  inicio: ['Visão geral', 'painel'], lancamentos: ['Movimentações', 'lista'], gastos: ['Gastos', 'carteira'], futuros: ['Futuros', 'agenda'],
   cartoes: ['Cartões', 'cartao'], faturas: ['Faturas', 'recibo'], assinaturas: ['Assinaturas', 'assinatura'],
   contas: ['Contas', 'conta'], investimentos: ['Investimentos', 'investimento'], metas: ['Metas', 'meta'],
   lembretes: ['Lembretes', 'sino'], analise: ['Análise', 'analise'], categorias: ['Categorias', 'etiqueta'], ajustes: ['Configurações', 'configurar'], mais: ['Mais', 'menu']
 };
 // O menu separa as telas em grupos. No celular, as telas de um mesmo grupo viram abas no alto.
-const GRUPOS = [['inicio'], ['lancamentos', 'compras', 'futuros'], ['cartoes', 'faturas', 'assinaturas'], ['contas', 'investimentos', 'metas'], ['lembretes', 'analise', 'categorias', 'ajustes']];
+const GRUPOS = [['inicio'], ['lancamentos', 'gastos', 'futuros'], ['cartoes', 'faturas', 'assinaturas'], ['contas', 'investimentos', 'metas'], ['lembretes', 'analise', 'categorias', 'ajustes']];
 const NOME_CURTO = { inicio: 'Início', lancamentos: 'Extrato' };
 const nomeCurto = r => NOME_CURTO[r] || ROTAS[r][0];
 
@@ -2237,7 +2261,9 @@ function barraCategoria({ cat, total }, maior, somaTotal, { limites = false } = 
 
 // Cada categoria tem sua cor fixa nos gráficos. Vizinhas parecidas na rosca (difíceis de separar para quem tem daltonismo) trocam de cor.
 const PARECIDAS = new Set(['1-5', '2-5', '2-6', '3-4', '3-6', '3-7', '6-7']);
-const corDaCategoria = id => { const n = ordemDaCategoria.get(id) ?? [...id].reduce((h, c) => h * 31 + c.charCodeAt(0) | 0, 7) >>> 0; return n % 7 + 1; };
+// As que entraram depois ficam fora da conta, para não mudar a cor das outras.
+const ordemDaCor = new Map([...ordemDaCategoria.keys()].filter(id => !CATEGORIAS_NOVAS.includes(id)).map((id, i) => [id, i]));
+const corDaCategoria = id => { const n = ordemDaCor.get(id) ?? [...id].reduce((h, c) => h * 31 + c.charCodeAt(0) | 0, 7) >>> 0; return n % 7 + 1; };
 function coresDaRosca(ids) {
   const usadas = [], par = (a, b) => PARECIDAS.has(a < b ? `${a}-${b}` : `${b}-${a}`);
   ids.forEach((id, i) => {
@@ -2645,7 +2671,7 @@ telas.categorias = () => {
 /* ---------- Mais (celular e tablet) ---------- */
 telas.mais = () => faixa({ titulo: 'Mais' }) + `<div class="conteudo"><div class="pilha">
   ${sessao ? `<a class="secao quem-sou" href="#ajustes"><span class="retrato">${esc(iniciais())}</span><span><b>${esc(sessao.nome || 'Sua conta')}</b><small>${esc(sessao.email)}</small></span>${ico('dir')}</a>` : ''}
-  ${[['Dia a dia', ['lancamentos', 'compras', 'futuros']], ['Cartões', ['cartoes', 'faturas', 'assinaturas']], ['Dinheiro', ['contas', 'investimentos', 'metas']], ['Organização', ['lembretes', 'analise', 'categorias', 'ajustes']]].map(([n, g]) => secao(n, `<div class="atalhos">${g.map(r => `<a href="#${r}">${bolha(ROTAS[r][1], 'azul')}<span>${ROTAS[r][0]}</span></a>`).join('')}</div>`)).join('')}</div></div>`;
+  ${[['Dia a dia', ['lancamentos', 'gastos', 'futuros']], ['Cartões', ['cartoes', 'faturas', 'assinaturas']], ['Dinheiro', ['contas', 'investimentos', 'metas']], ['Organização', ['lembretes', 'analise', 'categorias', 'ajustes']]].map(([n, g]) => secao(n, `<div class="atalhos">${g.map(r => `<a href="#${r}">${bolha(ROTAS[r][1], 'azul')}<span>${ROTAS[r][0]}</span></a>`).join('')}</div>`)).join('')}</div></div>`;
 const iniciais = () => { const p = (sessao?.nome || sessao?.email || '?').trim().split(/\s+/); return ((p[0]?.[0] || '') + (p.length > 1 ? p.at(-1)[0] : '')).toUpperCase(); };
 
 /* ---------- Ajustes ---------- */
@@ -2665,7 +2691,7 @@ telas.ajustes = () => {
     <div class="pilha"><div class="bloco"><h2>Backup</h2><p>${estado.exemplo ? 'Um código com todos os seus dados, para guardar uma cópia ou levar para outro lugar.' : nuvemAtiva() ? 'A nuvem já guarda uma cópia de tudo. O código de backup é uma segurança a mais, e serve para levar os dados para outra conta ou para outra cópia do app.' : 'Seus dados ficam só neste navegador. Para não perder nada, ou para levar tudo para outro aparelho, copie o código de backup e guarde em um lugar seu, como as suas notas. No outro aparelho, use Restaurar e cole.'}</p>
       ${estado.exemplo ? '<p>Disponível depois que você começar com os seus dados.</p>' : `<div class="botoes"><button type="button" class="btn ${nuvemAtiva() ? '' : 'forte'}" data-acao="copiarBackup">${ico('copiar')}Copiar código de backup</button><button type="button" class="btn so-baixar" data-acao="baixarBackup" hidden>${ico('baixar')}Baixar arquivo</button></div><p class="explica">${a.ultimoBackup ? `Último backup ${quando(a.ultimoBackup)}.` : 'Nenhum backup feito ainda.'} Guarde esse código com cuidado, ele contém todos os seus lançamentos.</p>`}
       <div class="botoes" style="margin-top:12px"><button type="button" class="btn" data-acao="restaurar">${ico('restaurar')}Restaurar</button></div></div>
-    <div class="bloco"><h2>Planilha</h2><p>Tudo em um arquivo do Excel, com uma aba para cada assunto: movimentações, compras, faturas, contas, investimentos, metas e fixos. Se preferir, copie as movimentações e cole direto em uma planilha.</p>
+    <div class="bloco"><h2>Planilha</h2><p>Tudo em um arquivo do Excel, com uma aba para cada assunto: movimentações, gastos, faturas, contas, investimentos, metas e fixos. Se preferir, copie as movimentações e cole direto em uma planilha.</p>
       <div class="botoes"><button type="button" class="btn so-baixar" data-acao="baixarPlanilha" data-oque="tudo" hidden>${ico('planilha')}Baixar Excel</button><button type="button" class="btn" data-acao="exportar" data-oque="movimentacoes">${ico('copiar')}Copiar ou baixar CSV</button></div></div>
     ${SITE.chave ? '' : `<div class="bloco"><h2>Código do app</h2><p>É um arquivo só, em HTML, CSS e JavaScript puros. Copie, cole em um arquivo chamado financas.html no VS Code e abra no navegador. Funciona sem internet, com os dados guardados só naquele navegador. O código vai sem os seus lançamentos.</p>
       <div class="botoes"><button type="button" class="btn" data-acao="copiarCodigo">${ico('codigo')}Copiar código do app</button></div></div>`}
@@ -2696,7 +2722,7 @@ const telaProcura = () => {
 };
 
 /* ==========================================================================
-   11b. PATRIMÔNIO, COMPRAS, FATURAS, ASSINATURAS, LEMBRETES E INVESTIMENTOS
+   11b. PATRIMÔNIO, GASTOS, FATURAS, ASSINATURAS, LEMBRETES E INVESTIMENTOS
    ========================================================================== */
 const porcento1 = x => `${(x * 100).toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 }).replace('-', '−')}%`;
 const comSinal = c => `${c > 0 ? '+' : c < 0 ? '−' : ''}${reais(Math.abs(c))}`;
@@ -2713,46 +2739,49 @@ function secaoPatrimonio() {
     ${p.investido || p.metas || p.reservas ? '' : `<button type="button" class="elo" data-acao="novoInvestimento">${ico('mais')}Cadastrar um investimento</button>`}`, { classe: 'p-patrimonio' });
 }
 
-/* ---------- Compras ---------- */
+/* ---------- Gastos ---------- */
 const TIPOS_FORMA = { vista: 'Crédito à vista', parcelado: 'Crédito parcelado', ...FORMAS };
 const tipoDaForma = l => l.cartaoId ? (l.parcelas ? 'parcelado' : 'vista') : l.forma || '';
-function comprasNaTela() {
-  const q = semAcento(tela.compraBusca.trim()), [tipo, id] = tela.compraOnde.split(':');
-  return compras().filter(({ l, data }) => {
-    if (!q && tela.compraQuando === 'mes' && mesDe(data) !== tela.mes) return false;
-    if (tela.compraForma && tipoDaForma(l) !== tela.compraForma) return false;
+// Em um mês futuro, os fixos daquele mês também entram. Na lista completa, vão só até o mês atual.
+const gastosDaVista = () => gastos(tela.gastoQuando === 'mes' && tela.mes > mesDe(hoje()) ? tela.mes : undefined);
+function gastosNaTela() {
+  const q = semAcento(tela.gastoBusca.trim()), [tipo, id] = tela.gastoOnde.split(':');
+  return gastosDaVista().filter(({ l, data }) => {
+    if (!q && tela.gastoQuando === 'mes' && mesDe(data) !== tela.mes) return false;
+    if (tela.gastoForma && tipoDaForma(l) !== tela.gastoForma) return false;
     if (tipo && (tipo === 'conta' ? l.contaId : l.cartaoId) !== id) return false;
-    if (tela.compraCat && l.categoriaId !== tela.compraCat) return false;
+    if (tela.gastoCat && l.categoriaId !== tela.gastoCat) return false;
     return !q || textoDeBusca(l).includes(q);
   });
 }
-function linhaCompra(c) {
+function linhaGasto(c) {
   const l = c.l, n = l.parcelas, onde = l.cartaoId ? cartao(l.cartaoId) : conta(l.contaId);
   const alvo = n && c.itens.find(x => x.cartaoId ? noDia(x.fatura, onde.vence) >= hoje() : !estaPago(x)) || l;
-  return `<li><button type="button" class="linha" data-acao="editarLancamento" data-id="${esc(alvo.id)}">${bolha(categoria(l.categoriaId).icone, tomDo(l))}<span><b>${esc(l.descricao)}</b><small>${esc([dataCurta(c.data), formaDe(l), onde?.nome].filter(Boolean).join(', '))}</small>${n ? `<span class="uso">${medidor(c.pagas / n, c.pagas === n ? 'verde' : '')}</span><small>${c.pagas === n ? 'todas as parcelas pagas' : `${c.pagas} de ${n} parcelas pagas`}</small>` : ''}</span>
+  return `<li><button type="button" class="linha" data-acao="editarLancamento" data-id="${esc(alvo.id)}">${bolha(categoria(l.categoriaId).icone, tomDo(l))}<span><b>${esc(l.descricao)}</b><small>${esc([dataCurta(c.data), l.ocorr !== undefined && FREQ[estado.series.find(s => s.id === l.serieId)?.freq], formaDe(l), onde?.nome].filter(Boolean).join(', '))}</small>${n ? `<span class="uso">${medidor(c.pagas / n, c.pagas === n ? 'verde' : '')}</span><small>${c.pagas === n ? 'todas as parcelas pagas' : `${c.pagas} de ${n} parcelas pagas`}</small>` : ''}</span>
     <span class="valor ${c.valor < 0 ? 'entra' : ''}">${c.valor < 0 ? '+' : ''}${reais(Math.abs(c.valor))}${n ? `<small>${c.itens.length}x ${reais(c.itens.at(-1).valor)}</small>` : !l.cartaoId && !estaPago(l) ? '<small>previsto</small>' : ''}</span></button></li>`;
 }
-function listaDeCompras() {
-  const lista = comprasNaTela(), q = tela.compraBusca.trim(), restrito = q || tela.compraForma || tela.compraOnde || tela.compraCat;
-  if (!lista.length) return restrito ? vazio('Nada encontrado', q ? 'Tente outra palavra ou um valor.' : 'Nenhuma compra com esses filtros.', '<button type="button" class="btn" data-acao="limparFiltros">Limpar filtros</button>')
-    : vazio(tela.compraQuando === 'mes' ? `Nenhuma compra em ${nomeMes(tela.mes)}` : 'Nenhuma compra ainda', 'O que você comprar no cartão, no Pix, no débito ou em dinheiro aparece aqui, com a forma de pagamento e as parcelas.', `<button type="button" class="btn forte" data-acao="novoLancamento" data-tipo="despesa">${ico('mais')}Nova compra</button>`);
-  return `<p class="explica" style="margin:0 0 6px"><b>${plural(lista.length, 'compra', 'compras')}</b>, somando ${reais(soma(lista))}.</p><ul class="linhas">${lista.slice(0, 300).map(linhaCompra).join('')}</ul>${lista.length > 300 ? '<p class="explica">Mostrando as 300 mais recentes. Use os filtros para ver outras.</p>' : ''}`;
+function listaDeGastos() {
+  const lista = gastosNaTela(), q = tela.gastoBusca.trim(), restrito = q || tela.gastoForma || tela.gastoOnde || tela.gastoCat;
+  if (!lista.length) return restrito ? vazio('Nada encontrado', q ? 'Tente outra palavra ou um valor.' : 'Nenhum gasto com esses filtros.', '<button type="button" class="btn" data-acao="limparFiltros">Limpar filtros</button>')
+    : vazio(tela.gastoQuando === 'mes' ? `Nenhum gasto em ${nomeMes(tela.mes)}` : 'Nenhum gasto ainda', 'Tudo o que você gastar aparece aqui, do aluguel ao mercado, com a forma de pagamento e as parcelas.', `<button type="button" class="btn forte" data-acao="novoLancamento" data-tipo="despesa">${ico('mais')}Novo gasto</button>`);
+  return `<p class="explica" style="margin:0 0 6px"><b>${plural(lista.length, 'gasto', 'gastos')}</b>, somando ${reais(soma(lista))}.${lista.some(c => c.l.parcelas) ? ' O parcelado entra com o valor cheio, na data da compra.' : ''}</p><ul class="linhas">${lista.slice(0, 300).map(linhaGasto).join('')}</ul>${lista.length > 300 ? '<p class="explica">Mostrando as 300 mais recentes. Use os filtros para ver outras.</p>' : ''}`;
 }
-telas.compras = () => {
-  const base = compras().filter(c => tela.compraQuando !== 'mes' || mesDe(c.data) === tela.mes), credito = base.filter(c => c.l.cartaoId), fora = base.filter(c => !c.l.cartaoId), total = soma(base), noCredito = soma(credito);
+telas.gastos = () => {
+  const base = gastosDaVista().filter(c => tela.gastoQuando !== 'mes' || mesDe(c.data) === tela.mes), credito = base.filter(c => c.l.cartaoId), fora = base.filter(c => !c.l.cartaoId), total = soma(base), noCredito = soma(credito);
   const aPagar = soma(estado.series.filter(s => s.tipo === 'parcelada').flatMap(s => (idx().porSerie.get(s.id) || []).filter(l => l.tipo === 'despesa' && (l.cartaoId ? noDia(l.fatura, cartao(l.cartaoId).vence) >= hoje() : !estaPago(l)))));
-  return faixa({ titulo: 'Compras', mes: tela.compraQuando === 'mes', placas: [
-    { tom: 'sai', icone: 'compras', rotulo: tela.compraQuando === 'mes' ? 'Compras no mês' : 'Todas as compras', valor: total, sub: plural(base.length, 'compra', 'compras') },
-    { tom: 'sobra', icone: 'cartao', rotulo: 'No crédito', valor: noCredito, sub: total > 0 ? `${porcento(noCredito / total)} do total` : 'nenhuma', nivel: total > 0 ? noCredito / total : null },
-    { tom: 'entra', icone: 'dinheiro', rotulo: 'Pix, débito e dinheiro', curto: 'Fora do cartão', valor: soma(fora), sub: 'já saiu da conta' },
+  const aberto = soma(fora.flatMap(c => c.itens).filter(l => !estaPago(l)));
+  return faixa({ titulo: 'Gastos', mes: tela.gastoQuando === 'mes', placas: [
+    { tom: 'sai', icone: 'carteira', rotulo: tela.gastoQuando === 'mes' ? 'Gastos no mês' : 'Todos os gastos', valor: total, sub: plural(base.length, 'gasto', 'gastos') },
+    { tom: 'sobra', icone: 'cartao', rotulo: 'No crédito', valor: noCredito, sub: total > 0 ? `${porcento(noCredito / total)} do total` : 'nada no cartão', nivel: total > 0 ? noCredito / total : null },
+    { tom: 'entra', icone: 'dinheiro', rotulo: 'Fora do cartão', valor: soma(fora), sub: aberto ? `${reais(aberto)} a pagar` : fora.length ? 'já saiu da conta' : 'nada por enquanto' },
     { tom: 'indice', icone: 'repetir', rotulo: 'Parcelas a pagar', valor: aPagar, sub: aPagar ? 'somando todos os meses' : 'nada parcelado' }] })
-  + `<div class="conteudo"><div class="botoes acima"><button type="button" class="btn forte" data-acao="novoLancamento" data-tipo="despesa">${ico('mais')}Nova compra</button>${botaoExportar('compras')}</div>
-    <section class="secao" aria-label="Lista de compras">
-      <div class="busca">${ico('busca')}<input type="search" id="busca-compras" placeholder="Buscar em todas as compras" aria-label="Buscar em todas as compras" value="${esc(tela.compraBusca)}" autocomplete="off"></div>
+  + `<div class="conteudo"><div class="botoes acima"><button type="button" class="btn forte" data-acao="novoLancamento" data-tipo="despesa">${ico('mais')}Novo gasto</button>${botaoExportar('gastos')}</div>
+    <section class="secao" aria-label="Lista de gastos">
+      <div class="busca">${ico('busca')}<input type="search" id="busca-gastos" placeholder="Buscar em todos os gastos" aria-label="Buscar em todos os gastos" value="${esc(tela.gastoBusca)}" autocomplete="off"></div>
       <div class="scroll"><div class="filtros" role="group" aria-label="Filtros">
-        ${[['mes', 'Do mês'], ['todas', 'Todas']].map(([v, n]) => `<button type="button" class="ficha" data-acao="filtro" data-campo="compraQuando" data-v="${v}" aria-pressed="${tela.compraQuando === v}">${n}</button>`).join('')}
-        ${seletor('compraForma', 'Forma de pagamento', [['', 'Todas as formas'], ...Object.entries(TIPOS_FORMA)])}${seletor('compraOnde', 'Conta ou cartão', [['', 'Contas e cartões'], ...ondeFoi()])}${seletor('compraCat', 'Categoria', [['', 'Categorias'], ...estado.categorias.filter(c => c.tipo === 'despesa').map(c => [c.id, c.nome])])}
-      </div></div><div id="lista-compras" style="margin-top:14px">${listaDeCompras()}</div></section></div>`;
+        ${[['mes', 'Do mês'], ['todas', 'Todos']].map(([v, n]) => `<button type="button" class="ficha" data-acao="filtro" data-campo="gastoQuando" data-v="${v}" aria-pressed="${tela.gastoQuando === v}">${n}</button>`).join('')}
+        ${seletor('gastoForma', 'Forma de pagamento', [['', 'Todas as formas'], ...Object.entries(TIPOS_FORMA)])}${seletor('gastoOnde', 'Conta ou cartão', [['', 'Contas e cartões'], ...ondeFoi()])}${seletor('gastoCat', 'Categoria', [['', 'Categorias'], ...estado.categorias.filter(c => c.tipo === 'despesa').map(c => [c.id, c.nome])])}
+      </div></div><div id="lista-gastos" style="margin-top:14px">${listaDeGastos()}</div></section></div>`;
 };
 
 /* ---------- Faturas ---------- */
@@ -3316,12 +3345,19 @@ folhas.lancamento = ({ id, preset = {}, copia }) => {
     // Descrição já usada antes puxa a categoria e a forma de pagamento.
     if (alvo?.id === 'l-desc' && !t && !mexeuCategoria) {
       const y = nomes.get(semAcento(alvo.value.trim()));
+      const igual = categoriaComNome(alvo.value, tipo);                    // quem escreve Aluguel já quer a categoria Aluguel
       if (y && y.x.tipo === tipo) { preencherComo(y.x, false); puxou = true; }
+      else if (igual) { marcarCategoria(igual.id); puxou = true; }
       else if (puxou) { puxou = false; f.categoriaId = ''; folha.querySelectorAll('input[name="categoria"]').forEach(i => { i.checked = false; }); }   // o texto mudou, a sugestão não vale mais
     }
   }
+  function marcarCategoria(id) {
+    f.categoriaId = id;
+    const r = $('categoria-' + id);
+    if (r) r.checked = true; else { folha.querySelectorAll('input[name="categoria"]').forEach(i => { i.checked = false; }); desenharCategorias(); }
+  }
   function preencherComo(x, forcar = true) {
-    if (forcar || !mexeuCategoria) { f.categoriaId = x.categoriaId; const r = $('categoria-' + x.categoriaId); if (r) r.checked = true; else { folha.querySelectorAll('input[name="categoria"]').forEach(i => { i.checked = false; }); desenharCategorias(); } }
+    if (forcar || !mexeuCategoria) marcarCategoria(x.categoriaId);
     if (forcar || !mexeuDestino) { const r = x.cartaoId ? $('destino-cartao-' + x.cartaoId) : $('destino-conta-' + x.contaId); if (r && !r.checked) { r.checked = true; aoMudar({ name: '-', id: 'l-data' }); } }
   }
 
@@ -3349,7 +3385,7 @@ folhas.lancamento = ({ id, preset = {}, copia }) => {
     mudar(() => { criados = criarLancamento(d); }, null);
     const c = d.cartaoId && cartao(d.cartaoId), nome = { despesa: 'Despesa', receita: 'Receita', transferencia: 'Transferência' }[d.tipo], p = criados[0];
     const texto = d.repetir === 'parcelada' ? `${plural(criados.length, 'parcela lançada', 'parcelas lançadas')}, até ${nomeMes(c ? criados.at(-1).fatura : mesDe(criados.at(-1).data))}.`
-      : d.repetir === 'fixa' ? `${nome} fixa salva, ${FREQ[d.freq]}.` : c ? `Compra salva na fatura de ${nomeMes(p.fatura)}, que vence em ${dataCurta(fatura(c.id, p.fatura).vence)}.` : d.data > hoje() ? `${nome} agendada para ${dataCurta(d.data)}.` : `${nome} salva.`;
+      : d.repetir === 'fixa' ? `${nome} fixa salva, ${FREQ[d.freq]}.` : c ? `${nome} salva na fatura de ${nomeMes(p.fatura)}, que vence em ${dataCurta(fatura(c.id, p.fatura).vence)}.` : d.data > hoje() ? `${nome} agendada para ${dataCurta(d.data)}.` : `${nome} salva.`;
     avisar(texto, desfazerUltima);
     if (!outro) return fecharFolha();
     abrirFolha('lancamento', { preset: { tipo: d.tipo, data: d.data, destino: c ? 'cartao:' + c.id : 'conta:' + d.contaId } });
@@ -3565,6 +3601,8 @@ folhas.restaurar = () => ({
 /* ---------- Assinatura ou conta fixa ---------- */
 // Próxima vez que a cobrança cai, contando a partir de uma data que já pode ter passado.
 const proximaDesde = (data, freq) => { let d = data, n = 0; while (d < hoje() && n < 6000) d = pular(data, freq, ++n); return d; };
+// Contas que quase toda casa tem, para começar com um toque: nome, categoria e se o valor muda todo mês.
+const CONTAS_COMUNS = [['Aluguel', 'aluguel'], ['Condomínio', 'moradia'], ['Luz', 'contas-casa', true], ['Água', 'contas-casa', true], ['Internet', 'contas-casa'], ['Celular', 'contas-casa']];
 folhas.fixo = ({ id, grupo = 'conta' }) => {
   const s = id && estado.series.find(x => x.id === id), x = s && fixosDeDespesa().find(y => y.s === s), h = hoje();
   if (id && !x) return null;
@@ -3573,9 +3611,12 @@ folhas.fixo = ({ id, grupo = 'conta' }) => {
   const categoriaId = m.categoriaId || (assinatura ? existe('assinaturas') && 'assinaturas' : existe('contas-casa') && 'contas-casa') || despesas[0]?.id;
   const onde = m.cartaoId ? 'cartao:' + m.cartaoId : m.contaId ? 'conta:' + m.contaId : assinatura && cartoes.length ? 'cartao:' + cartoes[0].id : 'conta:' + contas[0].id;
   const data = x?.proximo?.data || (s ? proximaDesde(s.base, s.freq) : somarDias(h, 1));
+  const jaTem = new Set(fixosDeDespesa().filter(y => y.ativa).map(y => semAcento(y.s.modelo.descricao.trim()))), comuns = s || assinatura ? [] : CONTAS_COMUNS.filter(c => !jaTem.has(semAcento(c[0])));
+  let mexeuCategoria = !!s;
   return {
     titulo: s ? (assinatura ? 'Editar assinatura' : 'Editar conta fixa') : assinatura ? 'Nova assinatura' : 'Novo lembrete',
-    corpo: `${campoTexto('f-nome', 'Nome', m.descricao || '', `maxlength="80" placeholder="${assinatura ? 'Ex.: Streaming de filmes' : 'Ex.: Conta de luz'}" autocapitalize="sentences"`)}
+    corpo: `<div class="campo"><label for="f-nome">Nome</label><input id="f-nome" value="${esc(m.descricao || '')}" autocomplete="off" maxlength="80" placeholder="${assinatura ? 'Ex.: Streaming de filmes' : 'Ex.: Conta de luz'}" autocapitalize="sentences">
+      ${comuns.length ? `<div class="scroll"><div class="sugestoes" aria-label="Contas comuns">${comuns.map(([n, c]) => `<button type="button" class="ficha" data-acao="contaComum" data-nome="${n}">${ico(categoria(c).icone)}${n}</button>`).join('')}</div></div>` : ''}</div>
       ${campoValorGrande('f-valor', Math.abs(m.valor || 0))}
       ${assinatura ? '' : chave('f-estimado', 'O valor muda todo mês', !!m.estimado, 'Coloque uma média. Na hora de pagar, o app pergunta quanto veio.')}
       <div class="lado-a-lado"><div class="campo"><label for="f-data">${assinatura ? 'Próxima cobrança' : 'Próximo vencimento'}</label><input type="date" id="f-data" value="${data}"></div>${campoLista('f-freq', 'Repete', Object.entries(FREQ).map(([k, v]) => [k, v[0].toUpperCase() + v.slice(1)]), s?.freq || 'mensal')}</div>
@@ -3585,7 +3626,16 @@ folhas.fixo = ({ id, grupo = 'conta' }) => {
       ${campoTexto('f-nota', 'Observação', m.nota || '', 'maxlength="300" placeholder="Opcional"')}`,
     pe: `${s ? `<button type="button" class="icone" data-acao="excluirFixo" data-id="${esc(id)}" aria-label="Excluir" title="Excluir">${ico('lixo')}</button>` : ''}<button class="btn forte">${s && !x.ativa ? 'Salvar e voltar a cobrar' : 'Salvar'}</button>`,
     aoAbrir: () => { if (!s) $('f-nome').focus(); },
-    aoMudar: () => {
+    preencher: nome => {
+      const [n, c, muda] = CONTAS_COMUNS.find(y => y[0] === nome);
+      $('f-nome').value = n; $('f-estimado').checked = !!muda;
+      if (existe(c)) $('f-categoria').value = c;
+      mexeuCategoria = sujo = true; limparErros();                         // o nome pode ganhar um complemento sem perder a categoria
+      $('f-valor').focus();
+    },
+    aoMudar: alvo => {
+      if (alvo?.id === 'f-categoria') mexeuCategoria = true;
+      if (alvo?.id === 'f-nome' && !mexeuCategoria) $('f-categoria').value = categoriaComNome(alvo.value, 'despesa', true)?.id || categoriaId;
       const [t, i] = $('f-onde').value.split(':'), c = t === 'cartao' && cartao(i), d = $('f-data').value;
       $('f-na-conta').hidden = !!c;
       $('f-onde-dica').textContent = c && dataValida(d) ? `Entra na fatura que vence em ${dataCurta(fatura(c.id, faturaDe(c, proximaDesde(d, $('f-freq').value))).vence)}.` : c ? '' : 'Aparece em Lembretes até você dar baixa.';
@@ -3700,7 +3750,7 @@ folhas.exportar = ({ oque }) => {
   const [aba] = planilha(oque).abas;
   return {
     titulo: `Exportar ${aba.nome.toLowerCase()}`,
-    corpo: `<p class="dica-campo">${aba.linhas.length ? `${plural(aba.linhas.length, 'linha', 'linhas')}, com as mesmas colunas nos três jeitos.${{ compras: ' Vai o que está na tela, com os filtros que você escolheu.', faturas: ' Vai uma linha por fatura.' }[oque] || ''}` : 'Ainda não há nada para exportar.'}</p>
+    corpo: `<p class="dica-campo">${aba.linhas.length ? `${plural(aba.linhas.length, 'linha', 'linhas')}, com as mesmas colunas nos três jeitos.${{ gastos: ' Vai o que está na tela, com os filtros que você escolheu.', faturas: ' Vai uma linha por fatura.' }[oque] || ''}` : 'Ainda não há nada para exportar.'}</p>
       <div class="escolhas"><button type="button" class="so-baixar" data-acao="baixarPlanilha" data-oque="${oque}" hidden>${bolha('planilha', 'entra')}<span><b>Baixar Excel</b><small>Arquivo .xlsx, com datas e valores já formatados</small></span></button>
       <button type="button" data-acao="copiarPlanilha" data-oque="${oque}">${bolha('copiar', 'azul')}<span><b>Copiar para colar em uma planilha</b><small>Cole no Excel ou no Google Planilhas</small></span></button>
       <button type="button" class="so-baixar" data-acao="baixarCSV" data-oque="${oque}" hidden>${bolha('baixar')}<span><b>Baixar CSV</b><small>Ponto e vírgula e vírgula decimal, pronto para R e pandas</small></span></button>
@@ -3960,7 +4010,7 @@ const ABAS = {
     linhas: [...estado.lancamentos].sort((a, b) => a.data < b.data ? -1 : 1).map(l => { const c = l.cartaoId && cartao(l.cartaoId);
       return [l.data, l.tipo, l.descricao, l.tipo === 'despesa' ? -l.valor : l.valor, l.tipo === 'transferencia' ? '' : categoria(l.categoriaId).nome, c ? c.nome : l.tipo === 'transferencia' ? `${conta(l.contaId)?.nome} para ${conta(l.paraContaId)?.nome}` : conta(l.contaId)?.nome, formaDe(l),
         c ? l.fatura : '', l.parcela ? `${l.parcela} de ${l.parcelas}` : '', c ? (fatura(c.id, l.fatura).situacao === 'paga' ? 'pago' : 'na fatura') : estaPago(l) ? 'pago' : l.data < h ? 'atrasado' : 'previsto', l.nota || '']; }) }; },
-  compras: (lista = comprasNaTela()) => ({ nome: 'Compras', colunas: [['data', 'Data', 'data'], ['descricao', 'Descrição', '', 34], ['valor', 'Valor total', 'valor'], ['forma', 'Forma de pagamento', '', 20], ['conta_ou_cartao', 'Conta ou cartão', '', 24], ['categoria', 'Categoria', '', 20], ['parcelas', 'Parcelas', 'numero'], ['pagas', 'Pagas', 'numero'], ['valor_da_parcela', 'Valor da parcela', 'valor'], ['observacao', 'Observação', '', 30]],
+  gastos: (lista = gastosNaTela()) => ({ nome: 'Gastos', colunas: [['data', 'Data', 'data'], ['descricao', 'Descrição', '', 34], ['valor', 'Valor total', 'valor'], ['forma', 'Forma de pagamento', '', 20], ['conta_ou_cartao', 'Conta ou cartão', '', 24], ['categoria', 'Categoria', '', 20], ['parcelas', 'Parcelas', 'numero'], ['pagas', 'Pagas', 'numero'], ['valor_da_parcela', 'Valor da parcela', 'valor'], ['observacao', 'Observação', '', 30]],
     linhas: lista.map(c => { const l = c.l; return [c.data, l.descricao, c.valor, formaDe(l), l.cartaoId ? cartao(l.cartaoId).nome : conta(l.contaId)?.nome, categoria(l.categoriaId).nome, l.parcelas || 1, l.parcelas ? c.pagas : '', l.parcelas ? c.itens.at(-1).valor : c.valor, l.nota || '']; }) }),
   faturas: () => ({ nome: 'Faturas', colunas: [['cartao', 'Cartão', '', 26], ['fatura', 'Fatura'], ['fecha', 'Fecha', 'data'], ['vence', 'Vence', 'data'], ['total', 'Total', 'valor'], ['pago', 'Pago', 'valor'], ['falta', 'Falta', 'valor'], ['compras', 'Compras', 'numero'], ['situacao', 'Situação']],
     linhas: todasAsFaturas().map(f => [f.cartao.nome, f.ref, f.fecha, f.vence, f.total, f.pago, f.resta, f.itens.length, seloDaFatura(f)[0].toLowerCase()]) }),
@@ -3974,7 +4024,7 @@ const ABAS = {
 };
 function planilha(oque) {
   if (oque !== 'tudo') return { arquivo: `${oque}-${hoje()}`, abas: [ABAS[oque]()] };
-  return { arquivo: `financas-${hoje()}`, abas: Object.entries(ABAS).map(([k, f]) => k === 'compras' ? f(compras()) : f()) };
+  return { arquivo: `financas-${hoje()}`, abas: Object.entries(ABAS).map(([k, f]) => k === 'gastos' ? f(gastos()) : f()) };
 }
 const semFormula = v => /^[=+\-@\t\r]/.test(v) ? "'" + v : v;              // evita que a planilha leia um texto como fórmula
 // separador ';' para CSV e tabulação para colar direto em uma planilha
@@ -4130,7 +4180,7 @@ function pintarEstadoDaNuvem(s = situacaoDaNuvem()) {
   if (b) { b.hidden = !s.visivel; b.classList.toggle('ruim', s.atencao); b.innerHTML = `${ico(s.icone)}<span>${{ ligada: s.frase.replace(/\.$/, ''), enviando: 'Enviando mudanças', esperando: 'Sem conexão com a nuvem' }[sinc.situacao] || (s.atencao ? 'Precisa da sua atenção' : 'Conectando à nuvem')}</span>`; }
 }
 // Computador: todas as telas, em grupos. Tablet: as principais e o Mais. Celular: barra embaixo.
-const SO_NO_LARGO = ['futuros', 'assinaturas', 'metas', 'analise', 'categorias', 'ajustes'], NA_BARRA = { compras: 'lancamentos', futuros: 'lancamentos', faturas: 'cartoes', assinaturas: 'cartoes' };
+const SO_NO_LARGO = ['futuros', 'assinaturas', 'metas', 'analise', 'categorias', 'ajustes'], NA_BARRA = { gastos: 'lancamentos', futuros: 'lancamentos', faturas: 'cartoes', assinaturas: 'cartoes' };
 function desenharNavegacao() {
   const r = tela.rota, item = (k, atual, classe = '', curto = false) => `<a href="#${k}" class="${classe}" ${atual ? 'aria-current="page"' : ''}>${ico(ROTAS[k][1])}${curto || !NOME_CURTO[k] ? `<span>${nomeCurto(k)}</span>` : `<span class="longo">${ROTAS[k][0]}</span><span class="breve">${NOME_CURTO[k]}</span>`}</a>`;
   document.querySelector('.trilho').innerHTML = `<p class="nome-app"><span class="marca">${ico('carteira')}</span><span>${NOME_DO_APP}${sessao?.nome ? `<small>${esc(sessao.nome)}</small>` : ''}</span></p><button type="button" class="novo" data-acao="novoLancamento" title="Atalho: tecla N">${ico('mais')}<span class="longo">Novo lançamento</span><span class="curto">Lançar</span></button>`
@@ -4162,7 +4212,7 @@ function desenhar({ topo = false, suave = false } = {}) {
   if (suave && folhaAberta && sumiuDaFolha()) { fecharFolha(); avisar('Este item foi excluído em outro aparelho.'); }
   if (suave && t.contains(ativo) && ativo.matches('input,select')) {
     if ($('lista')) $('lista').innerHTML = listaDeLancamentos();
-    if ($('lista-compras')) $('lista-compras').innerHTML = listaDeCompras();
+    if ($('lista-gastos')) $('lista-gastos').innerHTML = listaDeGastos();
     desenhoPendente = true;
     return pintarSituacao();
   }
@@ -4196,7 +4246,7 @@ function irPara(rota) {
 }
 function abrirRota(evento) {
   if (SITE.chave && !entrada.hidden) return;                              // ainda na tela de entrada
-  const r = location.hash.slice(1), nova = Object.hasOwn(ROTAS, r) ? r : 'inicio';
+  const r = location.hash.slice(1).replace(/^compras$/, 'gastos'), nova = Object.hasOwn(ROTAS, r) ? r : 'inicio';   // a tela Gastos já se chamou Compras
   if (evento && nova === tela.rota) return;
   if (folha.open) fecharFolha();
   tela.rota = nova;
@@ -4223,7 +4273,9 @@ async function lerBackup(texto) {
     const bytes = Uint8Array.from(atob(texto.slice(5).replace(/\s+/g, '')), c => c.charCodeAt(0));
     texto = await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).text();
   }
-  return normalizar(JSON.parse(texto));
+  const lido = JSON.parse(texto), novo = normalizar(lido);
+  if (!(lido.versao >= 2)) somarCategoriasNovas(novo.categorias);          // a cópia é de antes, então a categoria não foi apagada, só não existia
+  return novo;
 }
 // O código-fonte é lido da própria página, no momento em que ela abre, sem nada que tenha sido desenhado depois.
 const CODIGO = (() => {
@@ -4291,7 +4343,7 @@ const acoes = {
   irMes: d => { tela.mes = d.ym; fecharFolha(); desenhar(); },
   ocultar: () => { estado.ajustes.oculto = !estado.ajustes.oculto; gravar(); desenhar(); },
   filtro: d => { tela[d.campo] = d.v; desenhar(); },
-  limparFiltros: () => { const { cartaoId, ref, compraQuando } = tela; Object.assign(tela, FILTROS_VAZIOS, { cartaoId, ref, compraQuando }); desenhar(); },
+  limparFiltros: () => { const { cartaoId, ref, gastoQuando } = tela; Object.assign(tela, FILTROS_VAZIOS, { cartaoId, ref, gastoQuando }); desenhar(); },
   periodo: d => { tela.periodo = +d.n; desenhar(); },
   horizonte: d => { tela.horizonte = +d.n; desenhar(); },
   catTipo: d => { tela.catTipo = d.v; desenhar(); },
@@ -4307,6 +4359,7 @@ const acoes = {
   salvarEOutro: () => folhaAberta?.salvarEOutro(),
   todasCategorias: () => folhaAberta?.verTodas(),
   sugerir: d => folhaAberta?.preencher(estado.lancamentos.find(l => l.id === d.id)),
+  contaComum: d => folhaAberta?.preencher(d.nome),
   usarData: d => { $('l-data').value = d.d; sujo = true; folhaAberta.aoMudar($('l-data')); },
   duplicar: d => { const l = estado.lancamentos.find(x => x.id === d.id); abrirFolha('lancamento', { copia: l }); },
   darBaixa: d => { const l = estado.lancamentos.find(x => x.id === d.id); if (l.estimado) return abrirFolha('quantoVeio', { id: l.id }); mudar(() => { l.pago = true; if (l.data !== hoje()) l.pagoEm = hoje(); }, `${l.descricao}: ${l.tipo === 'receita' ? 'recebido' : l.tipo === 'despesa' ? 'pago' : 'transferido'}.`); },
@@ -4504,7 +4557,7 @@ document.addEventListener('input', e => {
     el.dataset.c = Math.min(TETO, +el.value.replace(/\D/g, '') || 0);
     mostrarValor(el); el.setSelectionRange(el.value.length, el.value.length);
   }
-  if (el.id === 'busca-compras') { tela.compraBusca = el.value; clearTimeout(esperaBusca); esperaBusca = setTimeout(() => { if ($('lista-compras')) $('lista-compras').innerHTML = listaDeCompras(); }, 90); return; }
+  if (el.id === 'busca-gastos') { tela.gastoBusca = el.value; clearTimeout(esperaBusca); esperaBusca = setTimeout(() => { if ($('lista-gastos')) $('lista-gastos').innerHTML = listaDeGastos(); }, 90); return; }
   if (el.id === 'busca') { tela.busca = el.value; clearTimeout(esperaBusca); esperaBusca = setTimeout(() => { if ($('lista')) $('lista').innerHTML = listaDeLancamentos(); }, 90); return; }
   if (folha.contains(el)) { sujo = true; if (el.hasAttribute('aria-invalid') || $('erro-atual')) limparErros(); if (el.matches('input:not([type=radio],[type=checkbox],[type=date]),textarea')) folhaAberta?.aoMudar?.(el); }
 });
