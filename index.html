@@ -873,6 +873,7 @@ const quando = s => { const n = difDias(hoje(), s); return n === 0 ? 'hoje' : n 
 const soma = (lista, campo = 'valor') => lista.reduce((t, x) => t + x[campo], 0);
 const semAcento = s => String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 const novoId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+const nascimento = id => { const n = parseInt(String(id).slice(0, 8), 36); return n > 16e11 && n < 3e12 ? n : 0; };   // a hora de criação que está dentro do id
 
 /* ==========================================================================
    2. ESTADO
@@ -1063,7 +1064,7 @@ function irmaos(l, escopo) {
 }
 
 /* f = o que veio do formulário:
-   {tipo, valor, descricao, categoriaId, contaId, cartaoId, paraContaId, forma, estimado, grupo, data, fatura, pago, auto, nota, estorno,
+   {tipo, valor, descricao, categoriaId, contaId, cartaoId, paraContaId, forma, estimado, grupo, data, fatura, pago, noSaldo, auto, nota, estorno,
     repetir:'unica'|'parcelada'|'fixa', parcelas, modo:'total'|'parcela', inicial, freq, fim} */
 function camposComuns(f) {
   const b = { tipo: f.tipo, valor: f.valor, descricao: f.descricao, nota: f.nota || '' };
@@ -1100,7 +1101,7 @@ function criarLancamento(f) {
     criados.push(...estado.lancamentos.slice(antes).filter(l => l.serieId === s.id));
     if (criados[0] && !c) criados[0].pago = f.pago;                       // pago adiantado
     s.passadoPago = false;                                                // daqui para a frente, só com baixa
-  } else por({ data: f.data, pago: !c && f.pago, ...(c ? { fatura: ref } : {}) });
+  } else por({ data: f.data, pago: !c && f.pago, ...(!c && f.pago && f.noSaldo ? { noSaldo: f.noSaldo } : {}), ...(c ? { fatura: ref } : {}) });
   if (!c) for (const l of criados) if (l.pago && l.data > h) l.pagoEm = h;   // pago antes da data
   if (c && f.passadasPagas) for (const l of criados) {                    // compra antiga, em fatura que já venceu e já foi paga
     const vence = noDia(l.fatura, c.vence);
@@ -1127,6 +1128,7 @@ function editarLancamento(orig, f, escopo = 'este') {
     const data = k === 0 ? f.data : mudouData ? pular(f.data, freq, k) : l.data;
     const novo = { ...b, id: l.id, data, pago: c ? false : k === 0 ? f.pago : l.pago };
     if (novo.pago) { const em = l.pago ? l.pagoEm : estaPago(l) ? null : hoje(); if (em && em !== data) novo.pagoEm = em; }
+    const noSaldo = k === 0 ? f.noSaldo : l.noSaldo; if (novo.pago && noSaldo) novo.noSaldo = noSaldo;
     if (l.serieId) novo.serieId = l.serieId;
     if (l.parcela) Object.assign(novo, { parcela: l.parcela, parcelas: l.parcelas, parcelaIni: l.parcelaIni, compra: mudouData ? somarMeses(f.data, -(orig.parcela - orig.parcelaIni)) : l.compra });
     if (l.ocorr !== undefined) Object.assign(novo, { ocorr: l.ocorr, auto: k === 0 || escopo !== 'este' ? !!f.auto && !(k === 0 && !f.pago && f.data <= hoje()) : l.auto });
@@ -1211,8 +1213,14 @@ function porCategoria(meses, tipo = 'despesa') {
   return [...m.values()].filter(x => x.total > 0).sort((a, b) => b.total - a.total);
 }
 
+// O dia em que um lançamento mexe no saldo é o dia em que o dinheiro andou. Quando a pessoa lança algo antigo depois de já ter informado
+// o saldo, noSaldo guarda o dia em que ela lançou, e é ele que vale. noSaldo: 'nao' é a pessoa dizendo que o valor já estava no saldo informado.
+const diaNoSaldo = x => { const d = x.pagoEm || x.data; return x.noSaldo && x.noSaldo !== 'nao' && x.noSaldo > d ? x.noSaldo : d; };
+// Contas em que um lançamento deste dia ficaria de fora, porque o saldo foi informado depois.
+const contasComSaldoDepois = (ids, dia) => estado.contas.filter(c => ids.includes(c.id) && (c.saldoEm || '') > dia);
+
 // Dinheiro que existe de verdade em cada conta: só entra o que já teve baixa.
-// Quando a pessoa informa o saldo do dia (saldoEm), o que aconteceu antes já está dentro dele e não conta de novo.
+// Quando a pessoa informa o saldo do dia (saldoEm), o que mexeu antes já está dentro dele e não conta de novo.
 function saldos() {
   const i = idx();
   if (i.saldos) return i.saldos;
@@ -1220,12 +1228,12 @@ function saldos() {
   const por = (id, v, data) => { if (m.has(id) && data >= desde.get(id)) m.set(id, m.get(id) + v); };
   for (const l of estado.lancamentos) {
     if (l.cartaoId || !estaPago(l)) continue;
-    const data = l.pagoEm || l.data;
+    const data = diaNoSaldo(l);
     if (l.tipo === 'receita') por(l.contaId, l.valor, data);
     else { por(l.contaId, -l.valor, data); if (l.tipo === 'transferencia') por(l.paraContaId, l.valor, data); }
   }
-  for (const p of estado.pagamentos) por(p.contaId, -p.valor, p.data);
-  for (const g of [...estado.metas, ...estado.investimentos]) for (const x of g.movimentos) if (x.contaId) por(x.contaId, -x.valor, x.data);
+  for (const p of estado.pagamentos) por(p.contaId, -p.valor, diaNoSaldo(p));
+  for (const g of [...estado.metas, ...estado.investimentos]) for (const x of g.movimentos) if (x.contaId) por(x.contaId, -x.valor, diaNoSaldo(x));
   return i.saldos = m;
 }
 // Acerta a conta para o saldo que a pessoa viu no banco hoje.
@@ -1392,6 +1400,7 @@ const limpar = (() => {
   const num = v => Number.isFinite(+v) ? Math.max(-1e13, Math.min(1e13, Math.round(+v))) : 0;
   const dia = v => Math.max(1, Math.min(31, num(v) || 1));
   const tem = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+  const noSaldo = o => o.noSaldo === 'nao' || dataValida(o.noSaldo) ? { noSaldo: o.noSaldo } : {};
   // x sabe achar conta, cartão e série. Com x.estrito, um registro que aponta para algo que não existe é recusado.
   const campos = (l, x) => {
     const tipo = ['receita', 'transferencia'].includes(l.tipo) ? l.tipo : 'despesa';
@@ -1421,6 +1430,7 @@ const limpar = (() => {
       if (!c) return null;
       const r = { id: l.id, ...c, data: l.data, pago: !!l.pago && !c.cartaoId };
       if (r.pago && dataValida(l.pagoEm)) r.pagoEm = l.pagoEm;
+      if (r.pago) Object.assign(r, noSaldo(l));
       if (r.cartaoId) { r.fatura = mesValido(l.fatura) ? l.fatura : faturaDe(x.cartao(r.cartaoId), l.data); if (l.faturaManual) r.faturaManual = true; }
       if (id(l.serieId) && (x.estrito || x.serie(l.serieId))) {
         r.serieId = l.serieId;
@@ -1432,20 +1442,20 @@ const limpar = (() => {
     pagamentos: (p, x) => {
       if (!x.cartao(p.cartaoId) || !mesValido(p.fatura) || !dataValida(p.data)) return null;
       const contaId = p.contaId ? x.achaConta(p.contaId) : null;
-      return p.contaId && !contaId && x.estrito ? null : { id: p.id, cartaoId: p.cartaoId, fatura: p.fatura, valor: num(p.valor), data: p.data, contaId };
+      return p.contaId && !contaId && x.estrito ? null : { id: p.id, cartaoId: p.cartaoId, fatura: p.fatura, valor: num(p.valor), data: p.data, contaId, ...noSaldo(p) };
     },
     metas: g => ({ id: g.id, nome: txt(g.nome, 50) || 'Meta', icone: tem(ICONES, g.icone) ? g.icone : 'meta', alvo: Math.max(1, num(g.alvo)), prazo: mesValido(g.prazo) ? g.prazo : null, movimentos: [] }),
     movimento: (m, x) => {
       const contaId = m.contaId ? x.achaConta(m.contaId) : null;
       if (!dataValida(m.data) || (m.contaId && !contaId && x.estrito)) return null;
-      return { id: m.id, data: m.data, valor: num(m.valor), contaId, ...(m.inicial ? { inicial: true } : {}) };
+      return { id: m.id, data: m.data, valor: num(m.valor), contaId, ...(m.inicial ? { inicial: true } : {}), ...noSaldo(m) };
     },
     investimentos: v => ({ id: v.id, nome: txt(v.nome, 50) || 'Investimento', tipo: tem(TIPOS_INVESTIMENTO, v.tipo) ? v.tipo : 'outro', banco: txt(v.banco, 40), nota: txt(v.nota, 300), arquivada: !!v.arquivada, movimentos: [] }),
     // Aporte, resgate ou o valor que o investimento tinha em uma data (saldo).
     aporte: (m, x) => {
       const contaId = m.contaId ? x.achaConta(m.contaId) : null;
       if (!dataValida(m.data) || (m.contaId && !contaId && x.estrito)) return null;
-      return m.saldo ? { id: m.id, data: m.data, valor: 0, contaId: null, saldo: true, quanto: Math.max(0, num(m.quanto)) } : { id: m.id, data: m.data, valor: num(m.valor), contaId };
+      return m.saldo ? { id: m.id, data: m.data, valor: 0, contaId: null, saldo: true, quanto: Math.max(0, num(m.quanto)) } : { id: m.id, data: m.data, valor: num(m.valor), contaId, ...noSaldo(m) };
     },
     ajustes: a => ({ regime: a.regime === 'compra' ? 'compra' : 'fatura', oculto: !!a.oculto, ultimoBackup: dataValida(a.ultimoBackup) ? a.ultimoBackup : null, contaConferida: !!a.contaConferida, guiaFechado: !!a.guiaFechado })
   };
@@ -1494,7 +1504,7 @@ function carregar() {
   catch { try { localStorage.setItem(chaveLocal() + '-com-erro', texto); } catch {} }   // guarda uma cópia antes de seguir
   estado = lido || estadoDeExemplo(); versaoDados++;
   prepararMarcas(lido && bruto.sinc, !!lido);
-  if (trazerCategoriasNovas()) gravar();
+  if ([trazerCategoriasNovas(), contarEsquecidos()].some(Boolean)) gravar();
   return !!lido;
 }
 
@@ -1723,6 +1733,23 @@ function trazerCategoriasNovas() {
   return true;
 }
 
+// Até 30/12/2026, o app deixava de fora do saldo, sem avisar, o que era lançado com data anterior ao dia em que o saldo foi informado.
+// Aqui entra o que ficou de fora e foi lançado depois de a pessoa informar o saldo. O que já existia antes disso estava mesmo dentro dele.
+function contarEsquecidos() {
+  if (estado.exemplo) return false;
+  let mudou = false;
+  const ver = (x, ...ids) => {
+    const criado = x.noSaldo === undefined && nascimento(x.id);
+    if (!criado || !contasComSaldoDepois(ids, diaNoSaldo(x)).some(c => marcas.get('a_' + c.id) > 16e11 && criado > marcas.get('a_' + c.id))) return;
+    x.noSaldo = paraISO(new Date(criado)); mudou = true;
+  };
+  for (const l of estado.lancamentos) if (!l.cartaoId && !l.serieId && l.pago) ver(l, l.contaId, l.paraContaId);
+  for (const p of estado.pagamentos) if (p.contaId) ver(p, p.contaId);
+  for (const g of [...estado.metas, ...estado.investimentos]) for (const x of g.movimentos) if (x.contaId) ver(x, x.contaId);
+  if (mudou) { versaoDados++; anotar(); }
+  return mudou;
+}
+
 // Guarda como está agora, sem marcar nada como mudança.
 function fotografar() { crus = new Map(); fotos = new Map([...registros()].map(([k, o]) => [k, textoDe(o)])); }
 // Lê as marcas guardadas junto com os dados. Sem elas, os dados são de antes da sincronização.
@@ -1820,7 +1847,7 @@ function juntar() {
     for (const [k, , t] of chegou) { marcas.set(k, t); if (t > ultimaHora) ultimaHora = t; agora.has(k) ? fotos.set(k, textoDe(agora.get(k))) : fotos.delete(k); crus.delete(k); }
     if (chegou.length) { versaoDados++; refazerFixosVelhos(); acertarOrfaos(); anotar('juntar'); gravar(); desenhar({ suave: true }); }
   }
-  if (trazerCategoriasNovas()) { gravar(); desenhar({ suave: true }); }
+  if ([trazerCategoriasNovas(), contarEsquecidos()].some(Boolean)) { gravar(); desenhar({ suave: true }); }
   oQueFalta().length ? agendarEnvio() : enviando || situar('ligada');
 }
 function oQueFalta() {
@@ -1926,7 +1953,7 @@ function situar(s) { sinc.situacao = s; if (s === 'ligada') sinc.em = new Date()
    ========================================================================== */
 // Endereço e chave pública do Supabase. Vazio, o app funciona sem login, só neste aparelho ou dentro do Claude.
 // A chave pública não dá acesso a nada sozinha: quem protege os dados são as regras do banco, uma pessoa por vez.
-const SITE = {"chave": "sb_publishable_y1vDYFyI_rgavPp56rkcWw_eRc9r_gi", "banco": "https://jofbmmjcfxvshvplvvhy.supabase.co", "externos": ["github"], "versao": "8e3a1c3bd4ab"};
+const SITE = {"chave": "sb_publishable_y1vDYFyI_rgavPp56rkcWw_eRc9r_gi", "banco": "https://jofbmmjcfxvshvplvvhy.supabase.co", "externos": ["github"], "versao": "1b4c2ad1e0fa"};
 const ENDERECO_DO_SITE = 'https://mateusamorim17.github.io/financas/';
 const criarMeio = () => SITE.chave ? sessao && meioSite() : window.claude?.use ? meioClaude() : null;
 
@@ -3177,6 +3204,28 @@ const campoValorGrande = (id, c = 0) => `<div class="campo"><label for="${id}">V
 const campoTexto = (id, rotulo, v = '', extra = '', dica = '') => `<div class="campo"><label for="${id}">${rotulo}</label><input id="${id}" value="${esc(v)}" autocomplete="off" ${extra}>${dica ? `<p class="dica-campo">${dica}</p>` : ''}</div>`;
 const campoLista = (id, rotulo, opcoes, atual, dica = '') => `<div class="campo"><label for="${id}">${rotulo}</label><select id="${id}">${opcoes.map(([v, n]) => `<option value="${esc(v)}" ${String(v) === String(atual) ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select>${dica ? `<p class="dica-campo" id="${id}-dica">${dica}</p>` : ''}</div>`;
 const partes = (nome, rotulo, opcoes, atual) => `<div class="partes" role="radiogroup" aria-label="${rotulo}">${opcoes.map(([v, n]) => `<label><input type="radio" name="${nome}" id="${nome}-${v}" value="${v}" ${v === atual ? 'checked' : ''}>${n}</label>`).join('')}</div>`;
+/* Lançamento com data anterior ao dia em que o saldo da conta foi informado: o app não tem como saber se o valor já estava naquele saldo, então mostra
+   a escolha. Começa ligada, porque quem lança espera ver o saldo mudar. O que a pessoa escolher vale para os próximos, até fechar o app. */
+let mexerNoSaldo = true;
+const blocoSaldo = (id, ligada = mexerNoSaldo) => `<div id="${id}-bloco" hidden>${chave(id, 'Tirar do saldo da conta', ligada)}<p class="dica-campo" id="${id}-dica"></p></div>`;
+function pintarSaldo(id, contaIds, dia, rotulo) {
+  const depois = contasComSaldoDepois(contaIds, dia), quais = depois.map(c => `<b>${esc(nomeDaConta(c))}</b> em ${dataCurta(c.saldoEm)}`).join(' e o de ');
+  $(id + '-bloco').hidden = !depois.length;
+  $(id + '-rotulo').textContent = rotulo;
+  $(id + '-dica').innerHTML = !depois.length ? '' : $(id).checked ? `Você informou o saldo de ${quais}. Se este valor já estava nele, desligue.` : `Não vai mexer, porque já estava no saldo que você informou: ${quais}.`;
+}
+// O que guardar em noSaldo. Se nada mudou, devolve o que já estava lá.
+function lerSaldo(id, contaIds, dia, antes) {
+  if ($(id + '-bloco').hidden) return antes;
+  if (!$(id).checked) return 'nao';
+  return dataValida(antes) && !contasComSaldoDepois(contaIds, antes > dia ? antes : dia).length ? antes : hoje();
+}
+// Para as folhas simples, com uma conta e uma data. Devolve o que vai junto com o registro.
+function saldoDaFolha(id, contaId, dia) {
+  if (!$(id + '-bloco').hidden) mexerNoSaldo = $(id).checked;
+  const v = lerSaldo(id, [contaId], dia);
+  return v ? { noSaldo: v } : {};
+}
 const chave = (id, rotulo, ligada, dica = '') => `<label class="chave"><span><span id="${id}-rotulo">${rotulo}</span>${dica ? `<small>${dica}</small>` : ''}</span><input type="checkbox" role="switch" id="${id}" ${ligada ? 'checked' : ''}></label>`;
 const gradeCores = atual => `<fieldset><legend>Cor</legend><div class="cores">${Object.entries(CORES).map(([n, x]) => `<label style="--cor:${x}" title="${n}"><input type="radio" name="cor" id="cor-${n}" value="${n}" aria-label="${n}" ${n === atual ? 'checked' : ''}></label>`).join('')}</div></fieldset>`;
 const gradeIcones = (atual, nomes) => `<fieldset><legend>Ícone</legend><div class="cats icones">${nomes.map(n => `<label title="${n}"><input type="radio" name="icone" id="icone-${n}" value="${n}" aria-label="${n}" ${n === atual ? 'checked' : ''}>${ico(n)}</label>`).join('')}</div></fieldset>`;
@@ -3289,10 +3338,13 @@ folhas.lancamento = ({ id, preset = {}, copia }) => {
     <div id="l-fixo" class="lado-a-lado">${campoLista('l-freq', 'Repete', Object.entries(FREQ).map(([k, v]) => [k, v[0].toUpperCase() + v.slice(1)]), 'mensal')}<div class="campo"><label for="l-fim">Termina em</label><input type="date" id="l-fim"></div></div>`}
     <div id="l-bloco-auto">${chave('l-auto', 'Dar baixa automática no dia', l?.auto || false, 'Bom para salário e débito automático')}</div>
     <div id="l-bloco-pago">${chave('l-pago', 'Já paguei', f.pago)}<p class="dica-campo" id="l-pago-dica"></p></div>
+    ${blocoSaldo('l-saldo', l && !copia ? !contasComSaldoDepois([l.contaId, l.paraContaId], diaNoSaldo(l)).length : undefined)}
     <div id="l-bloco-passada">${chave('l-passada', 'As faturas que já venceram foram pagas', true, 'Marca como pagas sem mexer no saldo das contas')}</div>
     <div id="l-bloco-estorno">${chave('l-estorno', 'É um estorno', f.estorno, 'O valor volta e abate a fatura')}</div>
     ${campoTexto('l-nota', 'Observação', f.nota, 'maxlength="300" placeholder="Opcional"')}`;
 
+  // As contas que o lançamento toca e o dia em que o dinheiro andou.
+  const noSaldo = d => [d.tipo === 'transferencia' ? [d.contaId, d.paraContaId] : [d.contaId], !l || (estaPago(l) && !l.pagoEm) ? d.data : l.pago ? l.pagoEm : hoje()];
   const ler = () => ({
     tipo: escolhido('tipo'), valor: centavos('l-valor'), descricao: $('l-desc').value.trim(), categoriaId: escolhido('categoria') || '', ...lerDestino(), forma: escolhido('tipo') === 'despesa' ? escolhido('forma') || '' : '', estimado: !!l?.estimado, paraContaId: escolhido('para'), data: $('l-data').value,
     fatura: $('l-fatura').value !== faturaEscolhida ? $('l-fatura').value : null, nota: $('l-nota').value.trim(), pago: $('l-pago').checked, auto: $('l-auto').checked, estorno: $('l-estorno').checked, passadasPagas: !l && $('l-passada').checked && !$('l-bloco-passada').hidden,
@@ -3340,6 +3392,10 @@ folhas.lancamento = ({ id, preset = {}, copia }) => {
     $('l-bloco-pago').hidden = !!c; $('l-bloco-auto').hidden = !!c || !(d.repetir === 'fixa' || serie?.tipo === 'fixa');
     $('l-pago-rotulo').textContent = tipo === 'receita' ? 'Já recebi' : t ? 'Já transferi' : 'Já paguei';
     $('l-pago-dica').textContent = $('l-pago').checked ? '' : futura ? 'Fica em Futuros até você dar baixa.' : 'Aparece como atrasado até você dar baixa.';
+    // Data anterior ao dia em que o saldo foi informado
+    const [mexe, dia] = noSaldo(d), pago = !c && dataOk && $('l-pago').checked && !futura, unica = d.repetir === 'unica';
+    pintarSaldo('l-saldo', pago && unica ? mexe : [], dia, t ? 'Mexer no saldo das contas' : tipo === 'receita' ? 'Somar ao saldo da conta' : 'Tirar do saldo da conta');
+    if (pago && !unica) { const [x] = contasComSaldoDepois(mexe, dia); if (x) $('l-pago-dica').textContent = `O que vem antes de ${dataCurta(x.saldoEm)} não mexe no saldo de ${nomeDaConta(x)}, porque já estava nele quando você informou.`; }
     $('l-bloco-estorno').hidden = !c || d.repetir !== 'unica' || !!serie;
     $('l-bloco-passada').hidden = !c || !!l || !dataOk || !$('l-fatura').value || fatura(c.id, $('l-fatura').value).vence >= hoje();
     // Descrição já usada antes puxa a categoria e a forma de pagamento.
@@ -3370,6 +3426,8 @@ folhas.lancamento = ({ id, preset = {}, copia }) => {
     if (!dataValida(d.data)) return erro('l-data', 'Escolha uma data válida.');
     if (d.repetir === 'fixa' && d.fim && d.fim < d.data) return erro('l-fim', 'O fim precisa ser depois da data do lançamento.');
     if (d.cartaoId) d.pago = false;
+    const antigo = !$('l-saldo-bloco').hidden, mexe = $('l-saldo').checked;
+    d.noSaldo = d.pago ? lerSaldo('l-saldo', ...noSaldo(d), l?.noSaldo) : undefined;
     if (l) {
       let escopo = 'este';
       if (serie) {
@@ -3382,10 +3440,11 @@ folhas.lancamento = ({ id, preset = {}, copia }) => {
       return fecharFolha();
     }
     let criados = [];
+    if (antigo) mexerNoSaldo = mexe;
     mudar(() => { criados = criarLancamento(d); }, null);
     const c = d.cartaoId && cartao(d.cartaoId), nome = { despesa: 'Despesa', receita: 'Receita', transferencia: 'Transferência' }[d.tipo], p = criados[0];
     const texto = d.repetir === 'parcelada' ? `${plural(criados.length, 'parcela lançada', 'parcelas lançadas')}, até ${nomeMes(c ? criados.at(-1).fatura : mesDe(criados.at(-1).data))}.`
-      : d.repetir === 'fixa' ? `${nome} fixa salva, ${FREQ[d.freq]}.` : c ? `${nome} salva na fatura de ${nomeMes(p.fatura)}, que vence em ${dataCurta(fatura(c.id, p.fatura).vence)}.` : d.data > hoje() ? `${nome} agendada para ${dataCurta(d.data)}.` : `${nome} salva.`;
+      : d.repetir === 'fixa' ? `${nome} fixa salva, ${FREQ[d.freq]}.` : c ? `${nome} salva na fatura de ${nomeMes(p.fatura)}, que vence em ${dataCurta(fatura(c.id, p.fatura).vence)}.` : d.data > hoje() ? `${nome} agendada para ${dataCurta(d.data)}.` : antigo ? (mexe ? `${nome} salva. ${esc(nomeDaConta(conta(d.contaId)))} ficou com ${reais(saldos().get(d.contaId))}.` : `${nome} salva, sem mexer no saldo.`) : `${nome} salva.`;
     avisar(texto, desfazerUltima);
     if (!outro) return fecharFolha();
     abrirFolha('lancamento', { preset: { tipo: d.tipo, data: d.data, destino: c ? 'cartao:' + c.id : 'conta:' + d.contaId } });
@@ -3454,13 +3513,15 @@ folhas.pagar = ({ cartaoId, ref }) => {
     titulo: 'Pagar fatura',
     corpo: `<p class="dica-campo">${esc(c.nome)}, fatura de ${nomeMes(ref)}, vence em ${dataCurta(f.vence)}.${f.situacao === 'aberta' ? ' Ela ainda está aberta, então novas compras podem entrar.' : ''}</p>${campoValorGrande('p-valor', f.resta)}
       <p class="dica-campo">Mude o valor se for pagar só uma parte. O que faltar continua em aberto.</p>
-      ${campoLista('p-conta', 'Sai de qual conta', opcoesDeConta(), c.contaId)}<div class="campo"><label for="p-data">Data do pagamento</label><input type="date" id="p-data" value="${hoje()}" max="${hoje()}"></div>`,
+      ${campoLista('p-conta', 'Sai de qual conta', opcoesDeConta(), c.contaId)}<div class="campo"><label for="p-data">Data do pagamento</label><input type="date" id="p-data" value="${hoje()}" max="${hoje()}"></div>${blocoSaldo('p-saldo')}`,
     pe: '<button class="btn forte">Registrar pagamento</button>',
+    aoMudar: () => pintarSaldo('p-saldo', [$('p-conta').value], $('p-data').value || hoje(), 'Tirar do saldo da conta'),
     salvar: () => {
       const valor = centavos('p-valor'), data = $('p-data').value;
       if (!valor) return erro('p-valor', 'Digite o valor pago.');
       if (!dataValida(data) || data > hoje()) return erro('p-data', 'Escolha a data em que pagou, até hoje.');
-      mudar(() => estado.pagamentos.push({ id: novoId(), cartaoId, fatura: ref, valor, data, contaId: $('p-conta').value }), valor >= f.resta ? 'Fatura paga.' : `Pagamento registrado. Falta ${reais(f.resta - valor)}.`);
+      const contaId = $('p-conta').value, extra = saldoDaFolha('p-saldo', contaId, data);
+      mudar(() => estado.pagamentos.push({ id: novoId(), cartaoId, fatura: ref, valor, data, contaId, ...extra }), valor >= f.resta ? 'Fatura paga.' : `Pagamento registrado. Falta ${reais(f.resta - valor)}.`);
       fecharFolha();
     }
   };
@@ -3475,7 +3536,7 @@ folhas.conta = ({ id, paiId = '' }) => {
     corpo: `${campoTexto('k-nome', sub ? 'Nome da reserva' : 'Nome da conta', c.nome, `maxlength="40" placeholder="${sub ? 'Ex.: Caixinha da viagem' : 'Ex.: Conta corrente'}"`)}
       ${temDentro || !donas.length ? '' : campoLista('k-pai', 'Fica dentro de', [['', 'Nenhuma, é uma conta'], ...donas.map(x => [x.id, x.nome])], c.paiId || '', sub ? 'O dinheiro da reserva não entra no saldo disponível. Para guardar ou tirar, use Transferir.' : '')}
       <div class="lado-a-lado">${campoLista('k-tipo', 'Tipo', Object.entries(TIPOS_CONTA).map(([k, v]) => [k, v[0]]), c.tipo)}${campoTexto('k-banco', 'Banco', c.banco, 'maxlength="40" placeholder="Opcional"')}</div>
-      ${campoValor('k-saldo', 'Saldo hoje', Math.abs(saldo), 'O valor que aparece no banco agora. Lançamentos com data anterior não mexem nele, porque já estão dentro.')}${chave('k-negativo', 'Saldo negativo', saldo < 0, 'Ligue se a conta está no cheque especial')}
+      ${campoValor('k-saldo', 'Saldo hoje', Math.abs(saldo), 'O valor que aparece no banco agora. Se depois você lançar algo de antes de hoje, o app pergunta se já estava nele.')}${chave('k-negativo', 'Saldo negativo', saldo < 0, 'Ligue se a conta está no cheque especial')}
       ${gradeCores(c.cor || 'azul')}
       ${id ? `<button type="button" class="btn" data-acao="verConta" data-id="${esc(id)}">${ico('lista')}Ver extrato desta conta</button>` : ''}`,
     pe: `${id ? `<button type="button" class="icone" data-acao="arquivarConta" data-id="${esc(id)}" aria-label="Excluir ou arquivar conta" title="Excluir ou arquivar">${ico('lixo')}</button>` : ''}<button class="btn forte">Salvar</button>`,
@@ -3524,14 +3585,16 @@ folhas.movimento = ({ id, lado }) => {
   return {
     titulo: guardar ? 'Guardar na meta' : 'Retirar da meta',
     corpo: `<p class="dica-campo"><b>${esc(g.nome)}</b>. ${guardar ? (a.falta ? `Faltam ${reais(a.falta)}.${a.porMes ? ` O plano é ${reais(a.porMes)} por mês.` : ''}` : 'A meta já foi alcançada.') : `Você tem ${reais(a.tem)} guardados.`}</p>${campoValorGrande('v-valor')}
-      ${campoLista('v-conta', guardar ? 'Sai de qual conta' : 'Volta para qual conta', opcoesDeConta('Não mexer em conta'), ativas(estado.contas)[0]?.id, 'Não conta como despesa. É o seu dinheiro mudando de lugar.')}<div class="campo"><label for="v-data">Data</label><input type="date" id="v-data" value="${hoje()}" max="${hoje()}"></div>`,
+      ${campoLista('v-conta', guardar ? 'Sai de qual conta' : 'Volta para qual conta', opcoesDeConta('Não mexer em conta'), ativas(estado.contas)[0]?.id, 'Não conta como despesa. É o seu dinheiro mudando de lugar.')}<div class="campo"><label for="v-data">Data</label><input type="date" id="v-data" value="${hoje()}" max="${hoje()}"></div>${blocoSaldo('v-saldo')}`,
     pe: `<button class="btn forte">${guardar ? 'Guardar' : 'Retirar'}</button>`, aoAbrir: () => $('v-valor').focus(),
+    aoMudar: () => pintarSaldo('v-saldo', [$('v-conta').value], $('v-data').value || hoje(), guardar ? 'Tirar do saldo da conta' : 'Somar ao saldo da conta'),
     salvar: () => {
       const valor = centavos('v-valor'), data = $('v-data').value;
       if (!valor) return erro('v-valor', 'Digite um valor maior que zero.');
       if (!guardar && valor > a.tem) return erro('v-valor', `O máximo é ${MOEDA.format(a.tem / 100)}, que é o que está guardado.`);
       if (!dataValida(data) || data > hoje()) return erro('v-data', 'Escolha uma data até hoje.');
-      mudar(() => estado.metas.find(x => x.id === id).movimentos.push({ id: novoId(), data, valor: guardar ? valor : -valor, contaId: $('v-conta').value || null }), guardar ? (valor >= a.falta && a.falta ? 'Meta alcançada.' : `Guardado. Faltam ${reais(Math.max(0, a.falta - valor))}.`) : 'Retirada registrada.');
+      const contaId = $('v-conta').value || null, extra = saldoDaFolha('v-saldo', contaId, data);
+      mudar(() => estado.metas.find(x => x.id === id).movimentos.push({ id: novoId(), data, valor: guardar ? valor : -valor, contaId, ...extra }), guardar ? (valor >= a.falta && a.falta ? 'Meta alcançada.' : `Guardado. Faltam ${reais(Math.max(0, a.falta - valor))}.`) : 'Retirada registrada.');
       fecharFolha();
     }
   };
@@ -3664,13 +3727,15 @@ folhas.quantoVeio = ({ id }) => {
   return {
     titulo: 'Quanto veio?',
     corpo: `<p class="dica-campo"><b>${esc(l.descricao)}</b>, vencimento em ${dataCurta(l.data)}. O valor estimado era ${reais(l.valor)}.</p>${campoValorGrande('q-valor', l.valor)}
-      ${campoLista('q-conta', 'Saiu de qual conta', opcoesDeConta(), l.contaId)}<div class="campo"><label for="q-data">Data do pagamento</label><input type="date" id="q-data" value="${h}" max="${h}"></div>`,
+      ${campoLista('q-conta', 'Saiu de qual conta', opcoesDeConta(), l.contaId)}<div class="campo"><label for="q-data">Data do pagamento</label><input type="date" id="q-data" value="${h}" max="${h}"></div>${blocoSaldo('q-saldo')}`,
     pe: '<button class="btn forte">Registrar pagamento</button>', aoAbrir: () => $('q-valor').focus(),
+    aoMudar: () => pintarSaldo('q-saldo', [$('q-conta').value], $('q-data').value || h, 'Tirar do saldo da conta'),
     salvar: () => {
       const valor = centavos('q-valor'), data = $('q-data').value;
       if (!valor) return erro('q-valor', 'Digite o valor que veio.');
       if (!dataValida(data) || data > h) return erro('q-data', 'Escolha a data em que pagou, até hoje.');
-      mudar(() => { const x = estado.lancamentos.find(y => y.id === id); Object.assign(x, { valor, contaId: $('q-conta').value, pago: true }); delete x.estimado; if (data !== x.data) x.pagoEm = data; }, `${l.descricao}: pago.`);
+      const contaId = $('q-conta').value, extra = saldoDaFolha('q-saldo', contaId, data);
+      mudar(() => { const x = estado.lancamentos.find(y => y.id === id); Object.assign(x, { valor, contaId, pago: true, ...extra }); delete x.estimado; if (data !== x.data) x.pagoEm = data; }, `${l.descricao}: pago.`);
       fecharFolha();
     }
   };
@@ -3714,14 +3779,16 @@ folhas.aporte = ({ id, lado }) => {
     titulo: aportar ? 'Novo aporte' : 'Resgatar',
     corpo: `<p class="dica-campo"><b>${esc(v.nome)}</b>, hoje com ${reais(a.atual)}.</p>${campoValorGrande('v-valor')}
       ${aportar ? '' : `<button type="button" class="ficha" style="justify-self:start" data-acao="resgatarTudo" data-c="${a.atual}">Resgatar tudo</button>`}
-      ${campoLista('v-conta', aportar ? 'Sai de qual conta' : 'Volta para qual conta', opcoesDeConta('Não mexer em conta'), ultima && ativas(estado.contas).some(c => c.id === ultima) ? ultima : ativas(estado.contas)[0]?.id, 'Não conta como despesa nem receita. É o seu dinheiro mudando de lugar.')}<div class="campo"><label for="v-data">Data</label><input type="date" id="v-data" value="${h}" max="${h}"></div>`,
+      ${campoLista('v-conta', aportar ? 'Sai de qual conta' : 'Volta para qual conta', opcoesDeConta('Não mexer em conta'), ultima && ativas(estado.contas).some(c => c.id === ultima) ? ultima : ativas(estado.contas)[0]?.id, 'Não conta como despesa nem receita. É o seu dinheiro mudando de lugar.')}<div class="campo"><label for="v-data">Data</label><input type="date" id="v-data" value="${h}" max="${h}"></div>${blocoSaldo('v-saldo')}`,
     pe: `<button class="btn forte">${aportar ? 'Registrar aporte' : 'Registrar resgate'}</button>`, aoAbrir: () => $('v-valor').focus(),
+    aoMudar: () => pintarSaldo('v-saldo', [$('v-conta').value], $('v-data').value || h, aportar ? 'Tirar do saldo da conta' : 'Somar ao saldo da conta'),
     salvar: () => {
       const valor = centavos('v-valor'), data = $('v-data').value;
       if (!valor) return erro('v-valor', 'Digite um valor maior que zero.');
       if (!aportar && valor > a.atual) return erro('v-valor', `O máximo é ${MOEDA.format(a.atual / 100)}. Se rendeu mais que isso, atualize o valor antes.`);
       if (!dataValida(data) || data > h) return erro('v-data', 'Escolha uma data até hoje.');
-      mudar(() => inv(id).movimentos.push({ id: novoId(), data, valor: aportar ? valor : -valor, contaId: $('v-conta').value || null }), aportar ? 'Aporte registrado.' : 'Resgate registrado.');
+      const contaId = $('v-conta').value || null, extra = saldoDaFolha('v-saldo', contaId, data);
+      mudar(() => inv(id).movimentos.push({ id: novoId(), data, valor: aportar ? valor : -valor, contaId, ...extra }), aportar ? 'Aporte registrado.' : 'Resgate registrado.');
       fecharFolha();
     }
   };
